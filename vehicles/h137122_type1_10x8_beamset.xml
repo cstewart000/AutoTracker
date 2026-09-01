@@ -1,0 +1,215 @@
+<?xml version='1.0' encoding='utf-8'?>
+<vehicle name="Powerlink Type 1 — 2×10×8 beamset (64.2 m)" version="1.0">
+  <!-- H-137122-103 TYPE 1: two 10×8 wheel trailers and beamset, 275/132 kV transformer -->
+  <metadata>
+    <source>Powerlink Queensland A1-H-137122</source>
+    <units>metres</units>
+    <reference>A1-H-137122-103</reference>
+    <notes>Overall 64200 mm typical. 10 axles @ 1830 mm each bogie. Beam width 5800 mm, bogie plan 4900 mm. Dual prime movers as required (front unit modelled; rear push optional). Min turning ~R13500/R20500/R27600. Min vertical curve beamset R400 m. Hydraulic lift +350/-250 mm.</notes>
+  </metadata>
+  <steering_groups>
+    <group id="0" role="primary" />
+    <group id="1" role="subordinate" ref="0" inverse="true" />
+  </steering_groups>
+  <articulations>
+    <longitudinal_pos>-4.500</longitudinal_pos>
+    <longitudinal_pos>-45.330</longitudinal_pos>
+  </articulations>
+  <body_segments>
+    <segment index="0">
+      <width>2.500</width>
+      <front_longitudinal>1.400</front_longitudinal>
+      <rear_longitudinal>-4.500</rear_longitudinal>
+    </segment>
+    <segment index="1">
+      <width>5.800</width>
+      <front_longitudinal>-4.500</front_longitudinal>
+      <rear_longitudinal>-45.330</rear_longitudinal>
+    </segment>
+    <segment index="2">
+      <width>4.900</width>
+      <front_longitudinal>-45.330</front_longitudinal>
+      <rear_longitudinal>-62.800</rear_longitudinal>
+    </segment>
+  </body_segments>
+  <axles>
+    <axle index="0">
+      <longitudinal_pos>0.000</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>2.050</track_width>
+      <tyre_width>0.350</tyre_width>
+      <max_steer_angle_deg>42.0</max_steer_angle_deg>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="1">
+      <longitudinal_pos>-3.800</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>2.050</track_width>
+      <tyre_width>0.350</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="2">
+      <longitudinal_pos>-5.300</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>2.050</track_width>
+      <tyre_width>0.350</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="3">
+      <longitudinal_pos>-8.000</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="4">
+      <longitudinal_pos>-9.830</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="5">
+      <longitudinal_pos>-11.660</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="6">
+      <longitudinal_pos>-13.490</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="7">
+      <longitudinal_pos>-15.320</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="8">
+      <longitudinal_pos>-17.150</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="9">
+      <longitudinal_pos>-18.980</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="10">
+      <longitudinal_pos>-20.810</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="11">
+      <longitudinal_pos>-22.640</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="12">
+      <longitudinal_pos>-24.470</longitudinal_pos>
+      <is_steering>false</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <steering_group>0</steering_group>
+    </axle>
+    <axle index="13">
+      <longitudinal_pos>-45.330</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="14">
+      <longitudinal_pos>-47.160</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="15">
+      <longitudinal_pos>-48.990</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="16">
+      <longitudinal_pos>-50.820</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="17">
+      <longitudinal_pos>-52.650</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="18">
+      <longitudinal_pos>-54.480</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="19">
+      <longitudinal_pos>-56.310</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="20">
+      <longitudinal_pos>-58.140</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="21">
+      <longitudinal_pos>-59.970</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+    <axle index="22">
+      <longitudinal_pos>-61.800</longitudinal_pos>
+      <is_steering>true</is_steering>
+      <track_width>4.500</track_width>
+      <tyre_width>0.400</tyre_width>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>1</steering_group>
+    </axle>
+  </axles>
+  <vertical_profile>
+    <wheel_radius_m>0.55</wheel_radius_m>
+    <ground_clearance_m>0.15</ground_clearance_m>
+    <body_depth_m>0.40</body_depth_m>
+    <trailer_tangent_window_m>10.0</trailer_tangent_window_m>
+  </vertical_profile>
+</vehicle>

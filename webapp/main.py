@@ -82,8 +82,15 @@ def _list_vehicles() -> list[dict[str, str]]:
     items = []
     if not VEHICLES_DIR.is_dir():
         return items
+    import xml.etree.ElementTree as ET
+
     for p in sorted(VEHICLES_DIR.glob("*.xml")):
-        items.append({"id": p.stem, "name": p.stem.replace("_", " "), "file": p.name})
+        name = p.stem.replace("_", " ")
+        try:
+            name = ET.parse(p).getroot().get("name") or name
+        except Exception:
+            pass
+        items.append({"id": p.stem, "name": name, "file": p.name})
     return items
 
 
