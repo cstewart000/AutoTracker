@@ -5,25 +5,50 @@
     <source>Powerlink Queensland A1-H-137122</source>
     <units>metres</units>
     <reference>A1-H-137122-106</reference>
-    <notes>Control building 17.84 m × 4.1 m; combination 21100 mm typical. Min turning ~R11000/R20500. Min vertical crest R140 m.</notes>
+    <notes>Control building 17.84 m × 4.1 m; combination 21100 mm typical. Fifth-wheel gooseneck linkage (hinge at the kingpin, rigid into the building trailer). Min turning ~R11000/R20500. Min vertical crest R140 m.</notes>
   </metadata>
   <steering_groups>
     <group id="0" role="primary" />
-    <group id="1" role="subordinate" ref="0" inverse="true" />
+    <group id="2" role="path" />
+    <group id="3" role="path" />
   </steering_groups>
   <articulations>
     <longitudinal_pos>-4.500</longitudinal_pos>
+    <longitudinal_pos type="rigid">-6.500</longitudinal_pos>
   </articulations>
   <body_segments>
     <segment index="0">
       <width>2.500</width>
       <front_longitudinal>1.400</front_longitudinal>
-      <rear_longitudinal>-4.500</rear_longitudinal>
+      <rear_longitudinal>-6.200</rear_longitudinal>
+      <profile_polygon>
+        <point x="-6.200" z="0.500" />
+        <point x="-6.200" z="3.200" />
+        <point x="1.400" z="3.200" />
+        <point x="1.400" z="0.500" />
+      </profile_polygon>
     </segment>
-    <segment index="1">
-      <width>4.100</width>
+    <segment index="1" role="linkage" hitch_end="front">
+      <width>0.450</width>
       <front_longitudinal>-4.500</front_longitudinal>
+      <rear_longitudinal>-6.500</rear_longitudinal>
+      <profile_polygon>
+        <point x="-6.500" z="0.500" />
+        <point x="-6.500" z="1.200" />
+        <point x="-4.500" z="1.200" />
+        <point x="-4.500" z="0.500" />
+      </profile_polygon>
+    </segment>
+    <segment index="2">
+      <width>4.100</width>
+      <front_longitudinal>-6.500</front_longitudinal>
       <rear_longitudinal>-19.700</rear_longitudinal>
+      <profile_polygon>
+        <point x="-19.700" z="0.500" />
+        <point x="-19.700" z="4.100" />
+        <point x="-6.500" z="4.100" />
+        <point x="-6.500" z="0.500" />
+      </profile_polygon>
     </segment>
   </body_segments>
   <axles>
@@ -51,24 +76,27 @@
     </axle>
     <axle index="3">
       <longitudinal_pos>-7.000</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>2.450</track_width>
       <tyre_width>0.350</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="4">
       <longitudinal_pos>-12.500</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>2.450</track_width>
       <tyre_width>0.350</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="5">
       <longitudinal_pos>-14.000</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>2.450</track_width>
       <tyre_width>0.350</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="6">
       <longitudinal_pos>-18.500</longitudinal_pos>
@@ -76,7 +104,7 @@
       <track_width>2.450</track_width>
       <tyre_width>0.350</tyre_width>
       <max_steer_angle_deg>35.0</max_steer_angle_deg>
-      <steering_group>1</steering_group>
+      <steering_group>3</steering_group>
     </axle>
   </axles>
   <vertical_profile>
@@ -84,5 +112,6 @@
     <ground_clearance_m>0.25</ground_clearance_m>
     <body_depth_m>0.40</body_depth_m>
     <trailer_tangent_window_m>6.0</trailer_tangent_window_m>
+    <body_height_m>4.10</body_height_m>
   </vertical_profile>
 </vehicle>

@@ -120,6 +120,7 @@ def save_vertical_animation(
     vehicle: "Vehicle",
     path: np.ndarray,
     fps: int = 10,
+    max_frames: int = 80,
 ) -> None:
     try:
         import matplotlib
@@ -131,6 +132,12 @@ def save_vertical_animation(
         return
     if not frames:
         return
+    if max_frames and len(frames) > max_frames:
+        pick = [
+            int(round(i * (len(frames) - 1) / (max_frames - 1)))
+            for i in range(max_frames)
+        ]
+        frames = [frames[i] for i in pick]
     extent = profile_swept_extent_polygon(frames, vp, vehicle, path)
     px = [p[0] for p in path_sz]
     pz = [p[1] for p in path_sz]

@@ -51,8 +51,9 @@
         </label>
         <label class="check"><input type="checkbox" id="stop_lock" checked /> Stop-lock</label>
         <label class="check"><input type="checkbox" id="vertical" /> Vertical profile</label>
-        <label class="check"><input type="checkbox" id="animation" /> Animation GIF</label>
+        <label class="check"><input type="checkbox" id="animation" /> Animation</label>
       </div>
+      <p class="hint">Turn on Animation to play the vehicle along the path (and download a GIF when it is ready).</p>
       <button id="run" class="primary" type="button">Run simulation</button>
       <p id="status" class="status" aria-live="polite"></p>
     </section>
@@ -61,7 +62,15 @@
       <div id="report" class="report empty">Run a simulation to see clearance and steer metrics.</div>
       <div class="viz">
         <img id="plot" alt="Swept path plot" hidden />
-        <canvas id="canvas" width="720" height="480" hidden></canvas>
+        <div id="anim-wrap" hidden>
+          <div class="anim-bar">
+            <button type="button" id="anim-play" class="secondary">Play</button>
+            <input type="range" id="anim-scrub" min="0" max="0" value="0" />
+            <span id="anim-frame" class="anim-frame">0 / 0</span>
+          </div>
+          <canvas id="canvas" width="900" height="520"></canvas>
+        </div>
+        <img id="anim-gif" alt="Swept path animation" hidden />
       </div>
       <div id="downloads" class="downloads" hidden>
         <h3>Downloads</h3>
@@ -86,20 +95,43 @@
       <label>Name
         <input type="text" id="ed-name" />
       </label>
+      <label>Max steer (°)
+        <input type="number" id="ed-maxsteer" step="1" min="5" max="60" />
+      </label>
+
+      <h2 class="mt">Selected segment</h2>
+      <p class="hint">Click a body in plan or profile to edit it. Insert a linkage (rotates at one hitch) or a rigid body after the selection. Double-click a linkage to lock it rigid.</p>
+      <div id="ed-seg-chips" class="seg-chips"></div>
+      <p id="ed-seg-name" class="hint"></p>
+      <div class="btn-row">
+        <button type="button" id="ed-add-rigid" class="secondary">+ Rigid body after</button>
+        <button type="button" id="ed-add-link" class="secondary">+ Linkage after</button>
+        <button type="button" id="ed-remove-seg" class="secondary">Remove segment</button>
+      </div>
+      <label id="ed-joint-wrap">Joint in front of this segment
+        <select id="ed-joint-type">
+          <option value="hinge">Hinge (pivot)</option>
+          <option value="rigid">Rigid (bolted)</option>
+          <option value="link">Linkage (rod)</option>
+          <option value="turntable">Turntable (beam pin)</option>
+        </select>
+      </label>
+      <label class="check" id="ed-self-prop-wrap"><input type="checkbox" id="ed-self-propelled" /> Self propelled — can crab / swing off the beam pull-line for a tighter turn</label>
       <div class="grid2">
-        <label>Body width (m)
-          <input type="number" id="ed-width" step="0.05" min="0.5" max="4" />
+        <label>Width (m)
+          <input type="number" id="ed-width" step="0.05" min="0.3" max="8" />
         </label>
-        <label>Max steer (°)
-          <input type="number" id="ed-maxsteer" step="1" min="5" max="60" />
+        <label>Front station (m)
+          <input type="number" id="ed-front" step="0.05" />
         </label>
-        <label>Front overhang (m)
-          <input type="number" id="ed-front" step="0.05" min="0" max="15" />
+        <label>Rear station (m)
+          <input type="number" id="ed-rear" step="0.05" />
         </label>
-        <label>Rear overhang (m)
-          <input type="number" id="ed-rear" step="0.05" min="0" max="30" />
+        <label>Length (m)
+          <input type="number" id="ed-length" step="0.05" min="0.3" />
         </label>
       </div>
+      <p class="hint">Length keeps the front fixed and moves the rear. Trailing bodies, axles and hitches stay attached and shift with that rear.</p>
 
       <h2 class="mt">Axles</h2>
       <p class="hint">Drag axles on the canvas (along the vehicle centreline). Steering axle stays at 0&nbsp;m.</p>
@@ -116,19 +148,39 @@
       </label>
 
       <div class="btn-row mt">
-        <button type="button" id="ed-export" class="primary">Download XML</button>
+        <button type="button" id="ed-save" class="primary">Save</button>
+        <button type="button" id="ed-save-as" class="secondary">Save as…</button>
+        <button type="button" id="ed-export" class="secondary">Download XML</button>
         <button type="button" id="ed-to-turns" class="secondary">Preview turns →</button>
       </div>
+      <p class="hint">Save writes this model back into the vehicle library. Ctrl+S also saves. Download XML is a local copy only.</p>
       <p id="ed-status" class="status"></p>
     </section>
 
     <section class="panel results editor-canvas-panel">
-      <h2>Plan view — drag to edit</h2>
-      <p class="hint">x = forward, y = left. Drag <strong>axles</strong> (longitudinal), <strong>width handles</strong>, <strong>front/rear overhangs</strong>, or the <strong>articulation</strong> diamond.</p>
-      <div class="viz editor-viz">
-        <canvas id="ed-canvas" width="800" height="520"></canvas>
+      <div class="view-head">
+        <h2 id="ed-view-title">Library view</h2>
+        <div class="view-toggle" role="group" aria-label="Vehicle view">
+          <button type="button" class="view-btn" data-view="plan">Plan</button>
+          <button type="button" class="view-btn" data-view="profile">Profile</button>
+          <button type="button" class="view-btn active" data-view="both">Plan + Profile</button>
+        </div>
+        <label class="check artic-pose-check"><input type="checkbox" id="ed-artic-pose" checked /> Articulated pose ±15°</label>
+      </div>
+      <p class="hint" id="ed-view-hint">Click a body to select it. Plan shows hinges folded ±15° with steering turning back so joints are visible (uncheck Articulated pose for a straight layout). Profile: drag white vertices to reshape. Double-click a linkage hitch to lock it rigid.</p>
+      <div class="viz editor-viz" id="ed-plan-wrap">
+        <div class="view-label">PLAN</div>
+        <canvas id="ed-canvas" width="900" height="420"></canvas>
+      </div>
+      <div class="viz editor-viz" id="ed-profile-wrap">
+        <div class="view-label">PROFILE</div>
+        <canvas id="ed-profile" width="900" height="240"></canvas>
       </div>
       <div id="ed-dims" class="dims"></div>
+      <div id="ed-legend" class="legend" aria-label="Component key">
+        <div class="legend-title">Key</div>
+        <div class="legend-grid" id="ed-legend-grid"></div>
+      </div>
     </section>
   </main>
 

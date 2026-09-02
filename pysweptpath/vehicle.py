@@ -8,73 +8,78 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+def _write_body_fields(parent: ET.Element, b: "Body", polygon_origin: str = "segment") -> None:
+    ET.SubElement(parent, "width").text = str(b.width)
+    if (
+        getattr(b, "front_longitudinal_pos", None) is not None
+        and getattr(b, "rear_longitudinal_pos", None) is not None
+    ):
+        ET.SubElement(parent, "front_longitudinal").text = str(b.front_longitudinal_pos)
+        ET.SubElement(parent, "rear_longitudinal").text = str(b.rear_longitudinal_pos)
+    else:
+        ET.SubElement(parent, "front_overhang").text = str(b.front_overhang)
+        ET.SubElement(parent, "rear_overhang").text = str(b.rear_overhang)
+    if b.polygon:
+        poly = ET.SubElement(parent, "polygon", origin=polygon_origin)
+        for x, y in b.polygon:
+            ET.SubElement(poly, "point", x=str(x), y=str(y))
+    if getattr(b, "profile_polygon", None):
+        ppoly = ET.SubElement(parent, "profile_polygon")
+        for x, z in b.profile_polygon:
+            ET.SubElement(ppoly, "point", x=str(x), z=str(z))
+
+
+def _segment_xml_attrs(idx: int, b: "Body") -> dict[str, str]:
+    attrs = {"index": str(idx)}
+    role = getattr(b, "role", None)
+    if role:
+        attrs["role"] = str(role)
+    hitch_end = getattr(b, "hitch_end", None)
+    if hitch_end:
+        attrs["hitch_end"] = str(hitch_end)
+    if getattr(b, "self_propelled", False):
+        attrs["self_propelled"] = "true"
+    return attrs
+
+
 def write_vehicle(vehicle: "Vehicle", path: str | Path) -> None:
     """Write vehicle to XML file (PDR §3.1 format)."""
     path = Path(path)
+    existing_meta = None
+    if path.is_file():
+        try:
+            existing_meta = ET.parse(path).getroot().find("metadata")
+        except ET.ParseError:
+            existing_meta = None
     root = ET.Element("vehicle", name=vehicle.name, version=vehicle.version)
-    meta = ET.SubElement(root, "metadata")
-    ET.SubElement(meta, "source").text = "pySweptPath"
-    ET.SubElement(meta, "units").text = "metres"
-    # Write body segments if articulated, otherwise single body
+    if existing_meta is not None:
+        from copy import deepcopy
+
+        root.append(deepcopy(existing_meta))
+    else:
+        meta = ET.SubElement(root, "metadata")
+        ET.SubElement(meta, "source").text = "pySweptPath"
+        ET.SubElement(meta, "units").text = "metres"
     arts = getattr(vehicle, "articulation_positions_m", None) or (
         [vehicle.articulation_longitudinal_m] if vehicle.articulation_longitudinal_m is not None else []
     )
     segs = getattr(vehicle, "body_segments", None)
-    if arts and (segs or vehicle.front_body or vehicle.rear_body):
+    if segs:
         segments_el = ET.SubElement(root, "body_segments")
-        if segs:
-            for idx, b in enumerate(segs):
-                seg_el = ET.SubElement(segments_el, "segment", index=str(idx))
-                ET.SubElement(seg_el, "width").text = str(b.width)
-                if getattr(b, "front_longitudinal_pos", None) is not None and getattr(b, "rear_longitudinal_pos", None) is not None:
-                    ET.SubElement(seg_el, "front_longitudinal").text = str(b.front_longitudinal_pos)
-                    ET.SubElement(seg_el, "rear_longitudinal").text = str(b.rear_longitudinal_pos)
-                else:
-                    ET.SubElement(seg_el, "front_overhang").text = str(b.front_overhang)
-                    ET.SubElement(seg_el, "rear_overhang").text = str(b.rear_overhang)
-                if b.polygon:
-                    poly = ET.SubElement(seg_el, "polygon", origin="segment")
-                    for x, y in b.polygon:
-                        ET.SubElement(poly, "point", x=str(x), y=str(y))
-        else:
-            if vehicle.front_body:
-                front_el = ET.SubElement(segments_el, "front")
-                ET.SubElement(front_el, "width").text = str(vehicle.front_body.width)
-                b = vehicle.front_body
-                if getattr(b, "front_longitudinal_pos", None) is not None and getattr(b, "rear_longitudinal_pos", None) is not None:
-                    ET.SubElement(front_el, "front_longitudinal").text = str(b.front_longitudinal_pos)
-                    ET.SubElement(front_el, "rear_longitudinal").text = str(b.rear_longitudinal_pos)
-                else:
-                    ET.SubElement(front_el, "front_overhang").text = str(b.front_overhang)
-                    ET.SubElement(front_el, "rear_overhang").text = str(b.rear_overhang)
-                if b.polygon:
-                    poly = ET.SubElement(front_el, "polygon", origin="steering_axle")
-                    for x, y in vehicle.front_body.polygon:
-                        ET.SubElement(poly, "point", x=str(x), y=str(y))
-            if vehicle.rear_body:
-                rear_el = ET.SubElement(segments_el, "rear")
-                b = vehicle.rear_body
-                ET.SubElement(rear_el, "width").text = str(b.width)
-                if getattr(b, "front_longitudinal_pos", None) is not None and getattr(b, "rear_longitudinal_pos", None) is not None:
-                    ET.SubElement(rear_el, "front_longitudinal").text = str(b.front_longitudinal_pos)
-                    ET.SubElement(rear_el, "rear_longitudinal").text = str(b.rear_longitudinal_pos)
-                else:
-                    ET.SubElement(rear_el, "front_overhang").text = str(b.front_overhang)
-                    ET.SubElement(rear_el, "rear_overhang").text = str(b.rear_overhang)
-                if b.polygon:
-                    poly = ET.SubElement(rear_el, "polygon", origin="articulation")
-                    for x, y in vehicle.rear_body.polygon:
-                        ET.SubElement(poly, "point", x=str(x), y=str(y))
+        for idx, b in enumerate(segs):
+            seg_el = ET.SubElement(segments_el, "segment", **_segment_xml_attrs(idx, b))
+            _write_body_fields(seg_el, b, polygon_origin="segment")
+    elif arts and (vehicle.front_body or vehicle.rear_body):
+        segments_el = ET.SubElement(root, "body_segments")
+        if vehicle.front_body:
+            front_el = ET.SubElement(segments_el, "front")
+            _write_body_fields(front_el, vehicle.front_body, polygon_origin="steering_axle")
+        if vehicle.rear_body:
+            rear_el = ET.SubElement(segments_el, "rear")
+            _write_body_fields(rear_el, vehicle.rear_body, polygon_origin="articulation")
     else:
-        # Single body (legacy or non-articulated)
         body_el = ET.SubElement(root, "body")
-        ET.SubElement(body_el, "width").text = str(vehicle.body.width)
-        ET.SubElement(body_el, "front_overhang").text = str(vehicle.body.front_overhang)
-        ET.SubElement(body_el, "rear_overhang").text = str(vehicle.body.rear_overhang)
-        if vehicle.body.polygon:
-            poly = ET.SubElement(body_el, "polygon", origin="steering_axle")
-            for x, y in vehicle.body.polygon:
-                ET.SubElement(poly, "point", x=str(x), y=str(y))
+        _write_body_fields(body_el, vehicle.body, polygon_origin="steering_axle")
     axles_el = ET.SubElement(root, "axles")
     for i, a in enumerate(vehicle.axles):
         ax = ET.SubElement(axles_el, "axle", index=str(i))
@@ -94,24 +99,43 @@ def write_vehicle(vehicle: "Vehicle", path: str | Path) -> None:
                 gr.set("ref", str(g.ref))
             if g.inverse:
                 gr.set("inverse", "true")
-    if getattr(vehicle, "articulation_positions_m", None):
+    joints = getattr(vehicle, "joints", None) or []
+    if joints:
+        arts_el = ET.SubElement(root, "articulations")
+        for j in joints:
+            el = ET.SubElement(arts_el, "longitudinal_pos")
+            el.text = str(j.longitudinal_pos)
+            if j.type and j.type != "hinge":
+                el.set("type", j.type)
+    elif getattr(vehicle, "articulation_positions_m", None):
         arts_el = ET.SubElement(root, "articulations")
         for pos in vehicle.articulation_positions_m:
             ET.SubElement(arts_el, "longitudinal_pos").text = str(pos)
     elif getattr(vehicle, "articulation_longitudinal_m", None) is not None:
         art = ET.SubElement(root, "articulation")
         ET.SubElement(art, "longitudinal_pos").text = str(vehicle.articulation_longitudinal_m)
+    vp = getattr(vehicle, "vertical", None)
+    if vp is not None:
+        vp_el = ET.SubElement(root, "vertical_profile")
+        ET.SubElement(vp_el, "wheel_radius_m").text = str(vp.wheel_radius_m)
+        ET.SubElement(vp_el, "ground_clearance_m").text = str(vp.ground_clearance_m)
+        ET.SubElement(vp_el, "body_depth_m").text = str(vp.body_depth_m)
+        ET.SubElement(vp_el, "trailer_tangent_window_m").text = str(vp.trailer_tangent_window_m)
+        ET.SubElement(vp_el, "body_height_m").text = str(getattr(vp, "body_height_m", 2.8) or 2.8)
     tree = ET.ElementTree(root)
     ET.indent(tree, space="  ")
-    tree.write(path, encoding="utf-8", xml_declaration=True, default_namespace=None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tree.write(tmp, encoding="utf-8", xml_declaration=True, default_namespace=None)
+    tmp.replace(path)
     logger.info("Wrote vehicle to %s", path)
 
 
 @dataclass
 class SteeringGroup:
-    """Steering group: primary (tracks path) or subordinate (follows a primary, optionally inverse)."""
+    """Steering group: primary (tracks path), subordinate (follows a primary), or path (axle tracks the line)."""
     id: int  # group id, used in axle steering_group
-    role: str  # "primary" | "subordinate"
+    role: str  # "primary" | "subordinate" | "path"
     ref: int | None = None  # for subordinate: primary group id
     inverse: bool = False  # for subordinate: steer opposite to primary
 
@@ -134,6 +158,7 @@ class VerticalProfile:
     ground_clearance_m: float = 0.25  # min required chord–terrain margin (m)
     body_depth_m: float = 0.35  # body sill below wheel-centre line for drawing (m)
     trailer_tangent_window_m: float = 4.0  # secant half-width at central axle — smooth pitch (no vertex snap)
+    body_height_m: float = 2.80  # overall body top above ground for library profile view
 
 
 @dataclass
@@ -144,6 +169,36 @@ class Body:
     front_longitudinal_pos: float | None = None  # same frame as axles (0 = steering)
     rear_longitudinal_pos: float | None = None
     polygon: list[tuple[float, float]] | None = None  # (x,y) rel to segment origin
+    profile_polygon: list[tuple[float, float]] | None = None  # (x, z) vehicle frame, z up
+    role: str | None = None  # "linkage" | "rigid_body" (editor)
+    hitch_end: str | None = None  # "front" | "rear" — which end of a linkage articulates
+    self_propelled: bool = False  # powered trailer: can crab / swing off a towed chord
+
+
+@dataclass
+class Joint:
+    """Connection between two body segments, at a longitudinal station (m).
+
+    type:
+      hinge — conventional trailer pivot (default)
+      rigid — bolted / beam-set: child heading locked to parent
+      link  — rigid rod of fixed length; both ends may rotate (turntable beam)
+      turntable — pin on a trailer deck; child heading is independent of the beam
+    """
+
+    longitudinal_pos: float
+    type: str = "hinge"
+
+
+def normalize_joint_type(raw: str | None) -> str:
+    t = (raw or "hinge").strip().lower()
+    if t in ("rigid", "locked", "fixed", "bolt"):
+        return "rigid"
+    if t in ("link", "rod", "beam", "bar"):
+        return "link"
+    if t in ("turntable", "fifth", "kingpin", "slew"):
+        return "turntable"
+    return "hinge"
 
 
 @dataclass
@@ -161,6 +216,7 @@ class Vehicle:
     axles: list[Axle] = field(default_factory=list)
     articulation_longitudinal_m: float | None = None  # first/legacy single pivot (backward compat)
     articulation_positions_m: list[float] = field(default_factory=list)  # all pivots front-to-rear (e.g. [-3.8, -10.8])
+    joints: list[Joint] = field(default_factory=list)  # typed connections; positions match articulation_positions_m
     front_body: Body | None = None  # Front segment (single articulation)
     rear_body: Body | None = None   # Rear segment (single articulation)
     body_segments: list[Body] | None = None  # N+1 segments for N articulations (multi-articulation)
@@ -201,19 +257,60 @@ class Vehicle:
         group = self._steering_group_by_id(gid)
         if group is None:
             return primary_steer_deg  # default: same as primary
+        if group.role == "path":
+            return 0.0  # independent; use path_steer_deg() with pose + path
         if group.role == "primary":
             return primary_steer_deg
         if group.inverse:
             return -primary_steer_deg
         return primary_steer_deg
 
+    def path_steer_deg(
+        self,
+        axle_index: int,
+        wx: float,
+        wy: float,
+        heading_rad: float,
+        path_xy,
+        lookahead_m: float = 4.0,
+    ) -> float | None:
+        """Steer this axle toward the target line, or None if it is not a path group.
+
+        Front and rear groups on the same trailer compute independently, so they
+        crab (same sign) when the body is offset parallel to the line and
+        counter-steer (opposite signs) when it is rotated across the line.
+        """
+        if axle_index < 0 or axle_index >= len(self.axles):
+            return None
+        axle = self.axles[axle_index]
+        if not axle.is_steering:
+            return None
+        gid = axle.steering_group_id if axle.steering_group_id is not None else 0
+        group = self._steering_group_by_id(gid)
+        if group is None or (group.role or "").strip().lower() != "path":
+            return None
+        from .path_follow import steer_toward_path
+
+        max_deg = float(axle.max_steer_angle_deg if axle.max_steer_angle_deg is not None else 35.0)
+        return steer_toward_path(
+            path_xy, wx, wy, heading_rad, lookahead_m=lookahead_m, max_deg=max_deg
+        )
+
     def _art_list(self) -> list[float]:
         """Canonical list of articulation positions (front to rear)."""
+        if self.joints:
+            return [j.longitudinal_pos for j in self.joints]
         if self.articulation_positions_m:
             return self.articulation_positions_m
         if self.articulation_longitudinal_m is not None:
             return [self.articulation_longitudinal_m]
         return []
+
+    def joint_type(self, index: int) -> str:
+        """Type of the joint in front of segment index+1 (hinge, rigid, or link)."""
+        if self.joints and 0 <= index < len(self.joints):
+            return normalize_joint_type(self.joints[index].type)
+        return "hinge"
 
     def num_segments(self) -> int:
         """Number of body/pose segments (1 + number of articulations)."""
@@ -229,14 +326,9 @@ class Vehicle:
                 if axle in seg.axles:
                     return i
             return 0
-        arts = self._art_list()
-        if not arts:
-            return 0
-        pos = axle.longitudinal_pos
-        for k, a in enumerate(arts):
-            if pos >= a:
-                return k
-        return len(arts)
+        return _segment_index_for_pos(
+            axle.longitudinal_pos, self._art_list(), self.body_segments
+        )
 
     def get_origin_for_segment(self, seg: int) -> float:
         """Longitudinal origin (m) for segment seg. Segment 0 = 0, segment k = arts[k-1]."""
@@ -262,6 +354,14 @@ class Vehicle:
         """Return the body segment that should be used for a given axle."""
         return self.get_body_for_segment(self.get_segment_for_axle(axle))
 
+    def is_self_propelled(self, seg: int) -> bool:
+        """True if this segment can drive itself (crab / swing off a towed chord)."""
+        try:
+            body = self.get_body_for_segment(seg)
+        except Exception:
+            return False
+        return bool(getattr(body, "self_propelled", False))
+
 
 def _parse_float(elem: ET.Element | None, default: float = 0.0) -> float:
     if elem is None or elem.text is None:
@@ -272,12 +372,40 @@ def _parse_float(elem: ET.Element | None, default: float = 0.0) -> float:
         return default
 
 
-def _segment_index_for_pos(pos: float, arts: list[float]) -> int:
-    """Segment index for an axle at longitudinal position pos."""
+def _segment_index_for_pos(
+    pos: float,
+    arts: list[float],
+    body_segments: list | None = None,
+) -> int:
+    """Segment index for an axle at longitudinal position pos.
+
+    Prefer the body that contains the axle (so a turntable at mid-trailer does
+    not put the front half of the bogie on the beam). Hitch fallback: an axle
+    on the hitch belongs to the child.
+    """
+    if body_segments:
+        hits: list[int] = []
+        for i, b in enumerate(body_segments):
+            fl = getattr(b, "front_longitudinal_pos", None)
+            rl = getattr(b, "rear_longitudinal_pos", None)
+            if fl is None or rl is None:
+                continue
+            lo, hi = (min(fl, rl), max(fl, rl))
+            if lo - 1e-6 <= pos <= hi + 1e-6:
+                hits.append(i)
+        if hits:
+            def _score(i: int) -> tuple[int, int]:
+                role = (getattr(body_segments[i], "role", None) or "").strip().lower()
+                # Trailer decks beat the overlapping beam / linkage.
+                prefer = 0 if role in ("linkage", "rigid_body") else 1
+                return (prefer, i)
+
+            hits.sort(key=_score)
+            return hits[-1]
     if not arts:
         return 0
     for k, a in enumerate(arts):
-        if pos >= a:
+        if pos > a + 1e-9:
             return k
     return len(arts)
 
@@ -286,9 +414,16 @@ def _build_segments_from_legacy(vehicle: "Vehicle") -> list[Segment]:
     """Build segment list from flat axles + body_segments/front_body/rear_body + articulations."""
     arts = vehicle._art_list()
     num_seg = max(1, len(arts) + 1) if arts else 1
+    if vehicle.body_segments:
+        num_seg = max(num_seg, len(vehicle.body_segments))
+    bodies = vehicle.body_segments
     out: list[Segment] = []
     for seg_idx in range(num_seg):
-        seg_axles = [a for a in vehicle.axles if _segment_index_for_pos(a.longitudinal_pos, arts) == seg_idx]
+        seg_axles = [
+            a
+            for a in vehicle.axles
+            if _segment_index_for_pos(a.longitudinal_pos, arts, bodies) == seg_idx
+        ]
         body = vehicle.get_body_for_segment(seg_idx)
         out.append(Segment(axles=seg_axles, body=body))
     return out
@@ -327,9 +462,38 @@ def load_vehicle(path: str | Path) -> Vehicle:
         if poly_el is not None:
             polygon = []
             for pt in poly_el.findall("point"):
-                x = _parse_float(pt.get("x"), 0.0)
-                y = _parse_float(pt.get("y"), 0.0)
+                try:
+                    x = float(pt.get("x") or 0)
+                    y = float(pt.get("y") or 0)
+                except ValueError:
+                    continue
                 polygon.append((x, y))
+        ppoly_el = elem.find("profile_polygon")
+        profile_polygon = None
+        if ppoly_el is not None:
+            profile_polygon = []
+            for pt in ppoly_el.findall("point"):
+                try:
+                    x = float(pt.get("x") or 0)
+                    z = float(pt.get("z") or pt.get("y") or 0)
+                except ValueError:
+                    continue
+                profile_polygon.append((x, z))
+        role_el = elem.find("role")
+        role = (elem.get("role") or (role_el.text if role_el is not None else None) or "").strip().lower() or None
+        if role in ("link", "rod"):
+            role = "linkage"
+        elif role in ("rigid", "body"):
+            role = "rigid_body"
+        hitch_el = elem.find("hitch_end")
+        hitch_end = (
+            elem.get("hitch_end") or (hitch_el.text if hitch_el is not None else None) or ""
+        ).strip().lower() or None
+        if hitch_end not in ("front", "rear"):
+            hitch_end = None
+        sp_el = elem.find("self_propelled")
+        sp_raw = elem.get("self_propelled") or (sp_el.text if sp_el is not None else None)
+        self_propelled = str(sp_raw or "").strip().lower() in ("true", "1", "yes", "on")
         return Body(
             width=width,
             front_overhang=front_oh,
@@ -337,18 +501,35 @@ def load_vehicle(path: str | Path) -> Vehicle:
             front_longitudinal_pos=front_long,
             rear_longitudinal_pos=rear_long,
             polygon=polygon,
+            profile_polygon=profile_polygon,
+            role=role,
+            hitch_end=hitch_end,
+            self_propelled=self_propelled,
         )
     
     # Articulation positions: multiple <articulations> or single <articulation>
     articulation_positions_m: list[float] = []
+    joints: list[Joint] = []
     multi_arts_el = root.find("articulations")
     if multi_arts_el is not None:
         for el in multi_arts_el.findall("longitudinal_pos"):
             if el.text:
                 try:
-                    articulation_positions_m.append(float(el.text.strip()))
+                    pos = float(el.text.strip())
                 except ValueError:
-                    pass
+                    continue
+                articulation_positions_m.append(pos)
+                joints.append(Joint(longitudinal_pos=pos, type=normalize_joint_type(el.get("type"))))
+        for el in multi_arts_el.findall("joint"):
+            pos_el = el.find("longitudinal_pos")
+            if pos_el is None or not pos_el.text:
+                continue
+            try:
+                pos = float(pos_el.text.strip())
+            except ValueError:
+                continue
+            articulation_positions_m.append(pos)
+            joints.append(Joint(longitudinal_pos=pos, type=normalize_joint_type(el.get("type"))))
     art_m = None
     art_el = root.find("articulation/longitudinal_pos")
     if art_el is not None and art_el.text:
@@ -358,6 +539,10 @@ def load_vehicle(path: str | Path) -> Vehicle:
             pass
     if not articulation_positions_m and art_m is not None:
         articulation_positions_m = [art_m]
+        jtype = normalize_joint_type(root.find("articulation").get("type") if root.find("articulation") is not None else None)
+        joints = [Joint(longitudinal_pos=art_m, type=jtype)]
+    if not joints and articulation_positions_m:
+        joints = [Joint(longitudinal_pos=p, type="hinge") for p in articulation_positions_m]
 
     # Check for body_segments (articulated) first
     segments_el = root.find("body_segments")
@@ -431,6 +616,7 @@ def load_vehicle(path: str | Path) -> Vehicle:
             ground_clearance_m=_parse_float(vp_el.find("ground_clearance_m"), 0.25),
             body_depth_m=_parse_float(vp_el.find("body_depth_m"), 0.35),
             trailer_tangent_window_m=_parse_float(vp_el.find("trailer_tangent_window_m"), 4.0),
+            body_height_m=_parse_float(vp_el.find("body_height_m"), 2.80),
         )
 
     v = Vehicle(
@@ -440,6 +626,7 @@ def load_vehicle(path: str | Path) -> Vehicle:
         axles=axles,
         articulation_longitudinal_m=art_single,
         articulation_positions_m=articulation_positions_m,
+        joints=joints,
         front_body=front_body,
         rear_body=rear_body,
         body_segments=body_segments,

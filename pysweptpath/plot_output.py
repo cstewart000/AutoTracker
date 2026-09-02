@@ -5,47 +5,14 @@ from pathlib import Path
 from typing import Sequence
 
 from .envelope import body_outline_vehicle, transform_outline, swept_envelope_polygon
+from .vehicle_draw import (
+    axle_positions_world,
+    vehicle_primitives_at,
+    wheel_centers as _wheel_centers,
+)
 import math
 
 logger = logging.getLogger(__name__)
-
-
-def axle_positions_world(
-    vehicle,
-    steering_axle_x: float,
-    steering_axle_y: float,
-    heading_rad: float,
-    segment_poses_row: Sequence[tuple[float, float, float]] | None = None,
-) -> list[tuple[float, float, bool]]:
-    """Return (x, y, is_steering) for each axle. segment_poses_row[k] = pose of segment k (origin + heading)."""
-    axles = []
-    for axle in vehicle.axles:
-        seg = vehicle.get_segment_for_axle(axle)
-        origin_m = vehicle.get_origin_for_segment(seg)
-        if segment_poses_row is not None and seg < len(segment_poses_row):
-            xo, yo, ho = segment_poses_row[seg]
-        else:
-            xo, yo, ho = steering_axle_x, steering_axle_y, heading_rad
-        ax_rel_x = axle.longitudinal_pos - origin_m
-        ax_rel_y = 0.0
-        c, s = math.cos(ho), math.sin(ho)
-        ax_world_x = xo + ax_rel_x * c - ax_rel_y * s
-        ax_world_y = yo + ax_rel_x * s + ax_rel_y * c
-        axles.append((ax_world_x, ax_world_y, axle.is_steering))
-    return axles
-
-
-def _wheel_centers(ax_x: float, ax_y: float, heading_rad: float, track_width: float
-                   ) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Left and right wheel centers in world coords. Vehicle y positive = left."""
-    half = track_width / 2
-    # Perpendicular to heading: left = (+sin, -cos) in world if heading 0 → (1,0)
-    # Vehicle left = +y → world left = (-sin(h), cos(h))
-    dx = -math.sin(heading_rad) * half
-    dy = math.cos(heading_rad) * half
-    left = (ax_x + dx, ax_y + dy)
-    right = (ax_x - dx, ax_y - dy)
-    return left, right
 
 
 def draw_wheel(ax, x: float, y: float, heading_rad: float, steer_rad: float,
@@ -80,6 +47,7 @@ def save_plot(
     vehicle=None,
     steer_angles: Sequence[float] | None = None,
     segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+    snapshots: Sequence[tuple[int, str]] | None = None,
 ) -> None:
     """Draw envelope, vehicle at start/end, steering path, carriageway; save to PNG."""
     try:
@@ -120,87 +88,111 @@ def save_plot(
                 segment_pts_list.append(transform_outline(outline, xk, yk, hk))
             return segment_pts_list
 
-        x0, y0, h0 = positions[0]
-        row0 = segment_poses[0] if has_segment_poses and segment_poses else None
-        start_segments = transform_body_outline(row0, x0, y0, h0)
-        for si, seg_pts in enumerate(start_segments):
-            if seg_pts:
-                closed_x = [p[0] for p in seg_pts] + [seg_pts[0][0]]
-                closed_y = [p[1] for p in seg_pts] + [seg_pts[0][1]]
-                ax.plot(closed_x, closed_y, "g-", lw=2.5, label="Vehicle (start)" if si == 0 else None)
-        x1, y1, h1 = positions[-1]
-        row1 = segment_poses[-1] if has_segment_poses and segment_poses else None
-        end_segments = transform_body_outline(row1, x1, y1, h1)
-        for si, seg_pts in enumerate(end_segments):
-            if seg_pts:
-                closed_x = [p[0] for p in seg_pts] + [seg_pts[0][0]]
-                closed_y = [p[1] for p in seg_pts] + [seg_pts[0][1]]
-                ax.plot(closed_x, closed_y, "b-", lw=2.5, label="Vehicle (end)" if si == 0 else None)
-        # Corner traces: per-segment corner count
-        num_corners = 4 * vehicle.num_segments() if has_segment_poses else 4
-        corner_traces = [[] for _ in range(num_corners)]
-        for i in range(len(positions)):
-            x, y, h = positions[i][0], positions[i][1], positions[i][2]
-            row = segment_poses[i] if has_segment_poses and segment_poses and i < len(segment_poses) else None
-            segment_pts_list = transform_body_outline(row, x, y, h)
-            flat_pts = [p for seg in segment_pts_list for p in seg]
-            for j, (px, py) in enumerate(flat_pts[:num_corners] if len(flat_pts) >= num_corners else flat_pts):
-                if j < num_corners:
-                    corner_traces[j].append((px, py))
-        colors = ["orange", "purple", "brown", "pink"]
-        for i, trace in enumerate(corner_traces):
-            if len(trace) > 1:
-                tx, ty = zip(*trace)
-                ax.plot(tx, ty, "-", lw=1, alpha=0.4, color=colors[i % len(colors)],
-                        label="Corner trace" if i == 0 else None)
         if len(positions) > 1:
             sx = [p[0] for p in positions]
             sy = [p[1] for p in positions]
             ax.plot(sx, sy, "-", lw=2, alpha=0.8, color="red", label="Steering axle trace")
-        # Articulation points at start and end (all segment origins except segment 0)
-        if has_segment_poses and segment_poses and len(segment_poses[0]) > 1:
-            for seg_idx in range(1, len(segment_poses[0])):
-                xa0, ya0, _ = segment_poses[0][seg_idx]
-                xa1, ya1, _ = segment_poses[-1][seg_idx]
-                ax.scatter([xa0], [ya0], s=100, c="orange", marker="D", edgecolors="black", linewidths=1.5,
-                          label="Articulation" if seg_idx == 1 else None, zorder=12)
-                ax.scatter([xa1], [ya1], s=100, c="orange", marker="D", edgecolors="black", linewidths=1.5, zorder=12)
-        start_axles = axle_positions_world(vehicle, x0, y0, h0, segment_poses[0] if has_segment_poses and segment_poses else None)
-        end_axles = axle_positions_world(vehicle, x1, y1, h1, segment_poses[-1] if has_segment_poses and segment_poses else None)
-        steering_labeled = fixed_labeled = False
-        for ax_x, ax_y, is_steer in start_axles:
-            marker = "o" if is_steer else "s"
-            size = 80 if is_steer else 60
-            color = "red" if is_steer else "darkblue"
-            label = ("Steering axle" if is_steer and not steering_labeled else None) or ("Fixed axle" if not is_steer and not fixed_labeled else None)
-            if is_steer:
-                steering_labeled = True
-            else:
-                fixed_labeled = True
-            ax.scatter([ax_x], [ax_y], s=size, c=color, marker=marker, edgecolors="black", linewidths=1,
-                      label=label, zorder=10)
-        for ax_x, ax_y, is_steer in end_axles:
-            marker = "o" if is_steer else "s"
-            size = 80 if is_steer else 60
-            color = "red" if is_steer else "blue"
-            ax.scatter([ax_x], [ax_y], s=size, c=color, marker=marker, edgecolors="black", linewidths=1, zorder=10)
-        if steer_angles and len(steer_angles) >= len(positions):
-            for pos_idx in [0, len(positions) - 1]:
-                x, y, h = positions[pos_idx]
-                row = segment_poses[pos_idx] if has_segment_poses and segment_poses and pos_idx < len(segment_poses) else None
-                primary_steer_deg = steer_angles[pos_idx] if pos_idx < len(steer_angles) else 0.0
-                axles_world = axle_positions_world(vehicle, x, y, h, row)
-                for i, (ax_x, ax_y, is_steer) in enumerate(axles_world):
-                    axle_obj = vehicle.axles[i]
-                    seg = vehicle.get_segment_for_axle(axle_obj)
-                    wheel_heading = row[seg][2] if row and seg < len(row) else h
-                    axle_steer_deg = vehicle.get_steer_angle_for_axle(i, primary_steer_deg)
-                    wheel_steer = math.radians(axle_steer_deg)
-                    left_center, right_center = _wheel_centers(ax_x, ax_y, wheel_heading, axle_obj.track_width)
-                    draw_wheel(ax, left_center[0], left_center[1], wheel_heading, wheel_steer,
-                              axle_obj.tyre_width, is_steer)
-                    draw_wheel(ax, right_center[0], right_center[1], wheel_heading, wheel_steer,
-                              axle_obj.tyre_width, is_steer)
+
+        if not snapshots:
+            snapshots = [(0, "START")]
+            if len(positions) > 1:
+                snapshots = list(snapshots) + [(len(positions) - 1, "END")]
+        snap_colors = {
+            "START": "g",
+            "END": "b",
+        }
+        steering_labeled = fixed_labeled = art_labeled = False
+        for pos_idx, snap_label in snapshots:
+            if pos_idx < 0 or pos_idx >= len(positions):
+                continue
+            x, y, h = positions[pos_idx]
+            row = (
+                segment_poses[pos_idx]
+                if has_segment_poses and segment_poses and pos_idx < len(segment_poses)
+                else None
+            )
+            steer = (
+                steer_angles[pos_idx]
+                if steer_angles is not None and pos_idx < len(steer_angles)
+                else 0.0
+            )
+            prims = vehicle_primitives_at(
+                vehicle,
+                x,
+                y,
+                h,
+                segment_poses_row=row,
+                primary_steer_deg=steer,
+                path_xy=path_xy,
+            )
+            key = snap_label.upper()
+            body_color = "darkorange"
+            legend = f"Vehicle ({snap_label.lower()})"
+            for prefix_key, col in snap_colors.items():
+                if key.startswith(prefix_key):
+                    body_color = col
+                    break
+            for si, seg_pts in enumerate(prims.body_polys):
+                if not seg_pts:
+                    continue
+                closed_x = [p[0] for p in seg_pts] + [seg_pts[0][0]]
+                closed_y = [p[1] for p in seg_pts] + [seg_pts[0][1]]
+                ax.fill(
+                    closed_x,
+                    closed_y,
+                    facecolor=body_color,
+                    alpha=0.35,
+                    edgecolor=body_color,
+                    lw=2.5,
+                    zorder=9,
+                    label=legend if si == 0 else None,
+                )
+            for xa, ya in prims.articulations:
+                ax.scatter(
+                    [xa],
+                    [ya],
+                    s=100,
+                    c="orange",
+                    marker="D",
+                    edgecolors="black",
+                    linewidths=1.5,
+                    label="Articulation" if not art_labeled else None,
+                    zorder=12,
+                )
+                art_labeled = True
+            for ax_x, ax_y, is_steer in prims.axles:
+                marker = "o" if is_steer else "s"
+                size = 80 if is_steer else 60
+                color = "red" if is_steer else "darkblue"
+                label = None
+                if is_steer and not steering_labeled:
+                    label = "Steering axle"
+                    steering_labeled = True
+                elif not is_steer and not fixed_labeled:
+                    label = "Fixed axle"
+                    fixed_labeled = True
+                ax.scatter(
+                    [ax_x],
+                    [ax_y],
+                    s=size,
+                    c=color,
+                    marker=marker,
+                    edgecolors="black",
+                    linewidths=1,
+                    label=label,
+                    zorder=10,
+                )
+            for wi, wpoly in enumerate(prims.wheels):
+                is_steer = (
+                    prims.wheel_is_steering[wi]
+                    if wi < len(prims.wheel_is_steering)
+                    else False
+                )
+                closed = list(wpoly) + [wpoly[0]]
+                px, py = zip(*closed)
+                wcolor = "darkred" if is_steer else "darkgray"
+                ax.plot(px, py, "-", lw=2, color=wcolor, zorder=11)
+                ax.fill(px, py, facecolor=wcolor, alpha=0.6, zorder=11)
     if path_xy:
         px, py = [p[0] for p in path_xy], [p[1] for p in path_xy]
         ax.plot(px, py, "k--", lw=1, alpha=0.7, label="Steering path")
@@ -217,6 +209,14 @@ def save_plot(
     logger.info("Saved plot: %s", out_path)
 
 
+def _pick_indices(n: int, max_n: int) -> list[int]:
+    if n <= 0:
+        return []
+    if n <= max_n:
+        return list(range(n))
+    return [int(round(i * (n - 1) / (max_n - 1))) for i in range(max_n)]
+
+
 def save_animation(
     path_xy: Sequence[tuple[float, float]],
     positions: Sequence[tuple[float, float, float]],
@@ -226,6 +226,7 @@ def save_animation(
     fps: int = 10,
     steer_angles: Sequence[float] | None = None,
     segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+    max_frames: int = 80,
 ) -> None:
     """Create animated GIF showing vehicle moving along path."""
     try:
@@ -239,6 +240,12 @@ def save_animation(
     if not vehicle or not positions:
         logger.warning("Vehicle and positions required for animation")
         return
+    idx = _pick_indices(len(positions), max_frames)
+    positions = [positions[i] for i in idx]
+    if steer_angles:
+        steer_angles = [steer_angles[i] for i in idx if i < len(steer_angles)]
+    if segment_poses:
+        segment_poses = [segment_poses[i] for i in idx if i < len(segment_poses)]
     fig, ax = plt.subplots(1, 1, figsize=(10, 8))
     # Static elements
     if carriageway_xy and len(carriageway_xy) >= 3:
@@ -359,10 +366,14 @@ def save_animation(
             wheel_length = axle_obj.tyre_width * 2.0
             wheel_width = axle_obj.tyre_width * 1.2
             axle_scatters[i].set_offsets([[ax_x, ax_y]])
-            axle_steer_deg = vehicle.get_steer_angle_for_axle(i, primary_steer_deg)
-            wheel_steer = math.radians(axle_steer_deg)
             seg = vehicle.get_segment_for_axle(axle_obj)
             wheel_heading = row[seg][2] if row and seg < len(row) else h
+            axle_steer_deg = vehicle.get_steer_angle_for_axle(i, primary_steer_deg)
+            if hasattr(vehicle, "path_steer_deg"):
+                ps = vehicle.path_steer_deg(i, ax_x, ax_y, wheel_heading, path_xy)
+                if ps is not None:
+                    axle_steer_deg = ps
+            wheel_steer = math.radians(axle_steer_deg)
             wheel_angle = wheel_heading + wheel_steer if is_steer else wheel_heading
             c_wheel, s_wheel = math.cos(wheel_angle), math.sin(wheel_angle)
             left_center, right_center = _wheel_centers(ax_x, ax_y, wheel_heading, axle_obj.track_width)
@@ -387,14 +398,33 @@ def save_animation(
     ax.set_xlabel("x (m)")
     ax.set_ylabel("y (m)")
     ax.set_title("Swept path animation")
-    # Set axis limits
+    # Fit the tractor path, every hitch, and the full envelope (long
+    # combinations hang well behind the steering axle).
     all_x = [p[0] for p in positions] + ([p[0] for p in path_xy] if path_xy else [])
     all_y = [p[1] for p in positions] + ([p[1] for p in path_xy] if path_xy else [])
+    if carriageway_xy:
+        all_x += [p[0] for p in carriageway_xy]
+        all_y += [p[1] for p in carriageway_xy]
+    if segment_poses:
+        for row in segment_poses:
+            for p in row:
+                all_x.append(p[0])
+                all_y.append(p[1])
+    if envelope is not None and not getattr(envelope, "is_empty", True):
+        try:
+            minx, miny, maxx, maxy = envelope.bounds
+            all_x += [minx, maxx]
+            all_y += [miny, maxy]
+        except Exception:
+            pass
     if all_x and all_y:
-        margin = max(max(all_x) - min(all_x), max(all_y) - min(all_y)) * 0.1
+        span = max(max(all_x) - min(all_x), max(all_y) - min(all_y), 1.0)
+        margin = max(3.0, span * 0.08)
         ax.set_xlim(min(all_x) - margin, max(all_x) + margin)
         ax.set_ylim(min(all_y) - margin, max(all_y) + margin)
-    anim = FuncAnimation(fig, animate, frames=len(positions), interval=1000//fps, blit=True, repeat=True)
+    anim = FuncAnimation(
+        fig, animate, frames=len(positions), interval=1000 // max(1, fps), blit=False, repeat=True
+    )
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     writer = PillowWriter(fps=fps)

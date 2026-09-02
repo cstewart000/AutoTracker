@@ -19,6 +19,36 @@ document.querySelectorAll("button.tab").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
+function fillVehicleSelect(sel, vehicles, preferred) {
+  if (!sel) return;
+  const keep = preferred || sel.value;
+  sel.innerHTML = "";
+  for (const v of vehicles) {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = v.name;
+    if (v.id === keep) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+async function refreshVehicleLists(preferred) {
+  const vRes = await fetch("/api/vehicles");
+  const vData = await vRes.json();
+  const vehicles = vData.vehicles || [];
+  fillVehicleSelect(
+    document.getElementById("vehicle"),
+    vehicles,
+    document.getElementById("vehicle")?.value
+  );
+  fillVehicleSelect(document.getElementById("ed-vehicle"), vehicles, preferred);
+  fillVehicleSelect(document.getElementById("tp-vehicle"), vehicles, preferred);
+  if (window.VehicleEditor) {
+    window.VehicleEditor.setVehicleList(vehicles);
+  }
+  return vehicles;
+}
+
 async function loadLists() {
   const [vRes, dRes] = await Promise.all([
     fetch("/api/vehicles"),
@@ -28,21 +58,9 @@ async function loadLists() {
   const dData = await dRes.json();
   const vehicles = vData.vehicles || [];
 
-  function fillSelect(sel, preferred) {
-    if (!sel) return;
-    sel.innerHTML = "";
-    for (const v of vehicles) {
-      const opt = document.createElement("option");
-      opt.value = v.id;
-      opt.textContent = v.name;
-      if (v.id === preferred) opt.selected = true;
-      sel.appendChild(opt);
-    }
-  }
-
-  fillSelect(document.getElementById("vehicle"), "ap_g34_prime_mover_semi_19m");
-  fillSelect(document.getElementById("ed-vehicle"), "semi_wb50");
-  fillSelect(document.getElementById("tp-vehicle"), "semi_wb50");
+  fillVehicleSelect(document.getElementById("vehicle"), vehicles, "ap_g34_prime_mover_semi_19m");
+  fillVehicleSelect(document.getElementById("ed-vehicle"), vehicles, "semi_wb50");
+  fillVehicleSelect(document.getElementById("tp-vehicle"), vehicles, "semi_wb50");
 
   const demo = document.getElementById("demo");
   for (const d of dData.demos || []) {
@@ -58,7 +76,45 @@ async function loadLists() {
   }
 }
 
-function drawCanvas(data) {
+window.refreshVehicleLists = refreshVehicleLists;
+
+const Anim = {
+  data: null,
+  frames: [],
+  outline: null,
+  i: 0,
+  playing: false,
+  timer: null,
+  fps: 16,
+  vertical: false,
+};
+
+function stopAnim() {
+  Anim.playing = false;
+  if (Anim.timer) {
+    clearInterval(Anim.timer);
+    Anim.timer = null;
+  }
+  const btn = document.getElementById("anim-play");
+  if (btn) btn.textContent = "Play";
+}
+
+function xform(px, py, x, y, h) {
+  const c = Math.cos(h);
+  const s = Math.sin(h);
+  return [x + px * c - py * s, y + px * s + py * c];
+}
+
+function segmentIndexForX(x, arts) {
+  if (!arts || !arts.length) return 0;
+  // Hitch station is the front of the child (turntable axle on the bogie).
+  for (let k = 0; k < arts.length; k++) {
+    if (x > arts[k] + 1e-9) return k;
+  }
+  return arts.length;
+}
+
+function drawCanvas(data, frame) {
   const canvas = document.getElementById("canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
@@ -66,13 +122,23 @@ function drawCanvas(data) {
   const env = data.envelope_outer || [];
   const cw = data.carriageway_xy || [];
   const pos = data.positions_sample || [];
-
-  const all = [...path, ...env, ...cw, ...pos.map((p) => [p[0], p[1]])];
+  const vertical = Anim.vertical;
+  const all = [...path, ...env, ...cw];
+  if (!vertical) {
+    for (const p of pos) all.push([p[0], p[1]]);
+    if (frame) {
+      all.push([frame.x, frame.y]);
+      for (const s of frame.segments || []) all.push([s.x, s.y]);
+    }
+  } else if (frame && frame.axles) {
+    for (const a of frame.axles) all.push([a.s, a.z]);
+  }
+  const wrap = document.getElementById("anim-wrap");
   if (!all.length) {
-    canvas.hidden = true;
+    if (wrap) wrap.hidden = true;
     return;
   }
-  canvas.hidden = false;
+  if (wrap) wrap.hidden = false;
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of all) {
@@ -82,7 +148,7 @@ function drawCanvas(data) {
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
   }
-  const pad = 24;
+  const pad = 28;
   const w = canvas.width, h = canvas.height;
   const dx = maxX - minX || 1;
   const dy = maxY - minY || 1;
@@ -110,38 +176,182 @@ function drawCanvas(data) {
     ctx.stroke();
   }
 
+  function fillPoly(pts, fill, stroke, width) {
+    if (!pts || pts.length < 3) return;
+    ctx.beginPath();
+    const [x0, y0] = tx(pts[0][0], pts[0][1]);
+    ctx.moveTo(x0, y0);
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y] = tx(pts[i][0], pts[i][1]);
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width || 1.5;
+      ctx.stroke();
+    }
+  }
+
+  if (vertical) {
+    if (env.length) fillPoly(env, "rgba(240,113,120,0.18)", "#f07178", 1.5);
+    strokePoly(path, "#e7eef5", 2, false);
+    const r = (data.animation && data.animation.wheel_radius_m) || 0.45;
+    if (frame && frame.axles) {
+      for (const a of frame.axles) {
+        const [cx, cy] = tx(a.s, a.z);
+        const rr = r * scale;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(3, rr), 0, Math.PI * 2);
+        ctx.strokeStyle = "#3ecf8e";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (a.zg != null) {
+          const [gx, gy] = tx(a.s, a.zg);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(gx, gy);
+          ctx.strokeStyle = "rgba(62,207,142,0.45)";
+          ctx.stroke();
+        }
+      }
+      if (frame.axles.length >= 2) {
+        strokePoly(
+          frame.axles.map((a) => [a.s, a.z]),
+          "#3d9cf0",
+          3,
+          false
+        );
+      }
+    }
+    return;
+  }
+
   if (cw.length) {
-    ctx.fillStyle = "rgba(61, 156, 240, 0.08)";
-    ctx.beginPath();
-    const [x0, y0] = tx(cw[0][0], cw[0][1]);
-    ctx.moveTo(x0, y0);
-    for (let i = 1; i < cw.length; i++) {
-      const [x, y] = tx(cw[i][0], cw[i][1]);
-      ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-    strokePoly(cw, "rgba(61,156,240,0.5)", 1.5, true);
+    fillPoly(cw, "rgba(61, 156, 240, 0.08)", "rgba(61,156,240,0.5)", 1.5);
   }
-
   if (env.length) {
-    ctx.fillStyle = "rgba(240, 113, 120, 0.18)";
-    ctx.beginPath();
-    const [x0, y0] = tx(env[0][0], env[0][1]);
-    ctx.moveTo(x0, y0);
-    for (let i = 1; i < env.length; i++) {
-      const [x, y] = tx(env[i][0], env[i][1]);
-      ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-    strokePoly(env, "#f07178", 2, true);
+    fillPoly(env, "rgba(240, 113, 120, 0.18)", "#f07178", 2);
   }
-
   strokePoly(path, "#3ecf8e", 2, false);
   if (pos.length) {
-    strokePoly(pos.map((p) => [p[0], p[1]]), "#e7eef5", 1, false);
+    strokePoly(pos.map((p) => [p[0], p[1]]), "rgba(231,238,245,0.35)", 1, false);
   }
+
+  const outline = Anim.outline;
+  if (!frame || !outline) return;
+  const pal = ["#3d9cf0", "#7c5cff", "#3ecf8e", "#e6b450"];
+  const segs = frame.segments || [{ x: frame.x, y: frame.y, h: frame.h }];
+  const arts = (outline.articulations || []).slice().sort((a, b) => b - a);
+  (outline.bodies || []).forEach((b, i) => {
+    const pose = segs[b.segment] || segs[i] || segs[0];
+    if (!pose) return;
+    const origin = b.origin_m || 0;
+    const local = (b.outline || []).map(([x, y]) => [x - origin, y]);
+    const world = local.map(([x, y]) => xform(x, y, pose.x, pose.y, pose.h));
+    fillPoly(world, pal[i % pal.length] + "55", pal[i % pal.length], 2);
+  });
+  (outline.axles || []).forEach((ax, ai) => {
+    const si = ax.segment != null ? ax.segment : segmentIndexForX(ax.x, arts);
+    const pose = segs[si] || segs[0];
+    if (!pose) return;
+    const origin = (outline.bodies && outline.bodies[si] && outline.bodies[si].origin_m) || 0;
+    const [wx, wy] = xform(ax.x - origin, 0, pose.x, pose.y, pose.h);
+    const c = Math.cos(pose.h);
+    const s = Math.sin(pose.h);
+    const tw = (ax.track_width || 2) / 2;
+    const left = [wx - tw * s, wy + tw * c];
+    const right = [wx + tw * s, wy - tw * c];
+    strokePoly([left, right], ax.is_steering ? "#3d9cf0" : "#e7eef5", 2, false);
+    let steerDeg = 0;
+    if (frame.axle_steer && frame.axle_steer[ai] != null) {
+      steerDeg = frame.axle_steer[ai];
+    } else if (ax.is_steering && si === 0) {
+      steerDeg = frame.steer || 0;
+    }
+    const ang = pose.h + (ax.is_steering ? (steerDeg * Math.PI) / 180 : 0);
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const minL = 8 / Math.max(scale, 1e-6);
+    const tyreL = Math.max(minL, (ax.tyre_width || 0.35) * 2.4);
+    const tyreW = Math.max(minL * 0.4, (ax.tyre_width || 0.35) * 1.2);
+    [left, right].forEach((pt) => {
+      const corners = [
+        [-tyreL / 2, -tyreW / 2],
+        [tyreL / 2, -tyreW / 2],
+        [tyreL / 2, tyreW / 2],
+        [-tyreL / 2, tyreW / 2],
+      ].map(([lx, ly]) => [pt[0] + lx * ca - ly * sa, pt[1] + lx * sa + ly * ca]);
+      fillPoly(
+        corners,
+        ax.is_steering ? "#3d9cf0" : "#8b9aab",
+        ax.is_steering ? "#9fd0ff" : "#c5d0da",
+        1
+      );
+    });
+  });
+}
+
+function showAnimFrame(i) {
+  if (!Anim.data || !Anim.frames.length) return;
+  Anim.i = Math.max(0, Math.min(Anim.frames.length - 1, i));
+  drawCanvas(Anim.data, Anim.frames[Anim.i]);
+  const scrub = document.getElementById("anim-scrub");
+  const lab = document.getElementById("anim-frame");
+  if (scrub) scrub.value = String(Anim.i);
+  if (lab) lab.textContent = Anim.i + 1 + " / " + Anim.frames.length;
+}
+
+function playAnim() {
+  if (!Anim.frames.length) return;
+  if (Anim.playing) {
+    stopAnim();
+    return;
+  }
+  Anim.playing = true;
+  const btn = document.getElementById("anim-play");
+  if (btn) btn.textContent = "Pause";
+  const dt = 1000 / Math.max(4, Anim.fps);
+  Anim.timer = setInterval(() => {
+    let n = Anim.i + 1;
+    if (n >= Anim.frames.length) n = 0;
+    showAnimFrame(n);
+  }, dt);
+}
+
+function setupAnimation(data) {
+  stopAnim();
+  Anim.data = data;
+  Anim.frames = (data.animation && data.animation.frames) || [];
+  Anim.outline = (data.animation && data.animation.outline) || null;
+  Anim.fps = (data.animation && data.animation.fps) || 16;
+  Anim.vertical =
+    (data.animation && data.animation.mode === "vertical") ||
+    data.mode === "vertical" ||
+    data.mode === "vertical_profile";
+  Anim.i = 0;
+  const wrap = document.getElementById("anim-wrap");
+  const scrub = document.getElementById("anim-scrub");
+  const gif = document.getElementById("anim-gif");
+  if (gif) {
+    gif.hidden = true;
+    gif.removeAttribute("src");
+  }
+  if (!Anim.frames.length) {
+    if (wrap) wrap.hidden = true;
+    return;
+  }
+  if (wrap) wrap.hidden = false;
+  if (scrub) {
+    scrub.max = String(Anim.frames.length - 1);
+    scrub.value = "0";
+  }
+  showAnimFrame(0);
+  if (document.getElementById("animation")?.checked) playAnim();
 }
 
 function showReport(data) {
@@ -191,8 +401,16 @@ async function runSim() {
   const plot = document.getElementById("plot");
   btn.disabled = true;
   status.className = "status";
-  status.textContent = "Running simulation…";
+  status.textContent = document.getElementById("animation")?.checked
+    ? "Running simulation (animation on)…"
+    : "Running simulation…";
   plot.hidden = true;
+  stopAnim();
+  const gif = document.getElementById("anim-gif");
+  if (gif) {
+    gif.hidden = true;
+    gif.removeAttribute("src");
+  }
 
   const fd = new FormData();
   fd.append("vehicle", document.getElementById("vehicle").value);
@@ -219,7 +437,15 @@ async function runSim() {
       plot.src = data.files.plot + "?t=" + Date.now();
       plot.hidden = false;
     }
-    drawCanvas(data);
+    setupAnimation(data);
+    if (data.files && data.files.animation && gif) {
+      gif.src = data.files.animation + "?t=" + Date.now();
+      gif.hidden = false;
+    }
+    const n = data.animation && data.animation.frames && data.animation.frames.length;
+    status.textContent =
+      (data.message || "Done.") +
+      (n ? " · " + n + " animation frames" : "");
   } catch (err) {
     status.className = "status error";
     status.textContent = String(err.message || err);
@@ -229,6 +455,11 @@ async function runSim() {
 }
 
 document.getElementById("run").addEventListener("click", runSim);
+document.getElementById("anim-play")?.addEventListener("click", playAnim);
+document.getElementById("anim-scrub")?.addEventListener("input", (e) => {
+  stopAnim();
+  showAnimFrame(+e.target.value);
+});
 
 // Shared world→canvas helper for editor & turns
 window.GeoCanvas = {

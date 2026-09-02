@@ -5,25 +5,50 @@
     <source>Powerlink Queensland A1-H-137122</source>
     <units>metres</units>
     <reference>A1-H-137122-106</reference>
-    <notes>Transformer 18000 mm on 10 axles @ 1830 mm. Body width 4200 mm. Min turning ~R7400/R15000/R18500. Min vertical ~R14–80 m (see sheet 106).</notes>
+    <notes>Transformer 18000 mm on 10 axles @ 1830 mm. Body width 4200 mm. Fifth-wheel gooseneck linkage (hinge at the kingpin, rigid into the deck). Min turning ~R7400/R15000/R18500. Min vertical ~R14–80 m (see sheet 106).</notes>
   </metadata>
   <steering_groups>
     <group id="0" role="primary" />
-    <group id="1" role="subordinate" ref="0" inverse="true" />
+    <group id="2" role="path" />
+    <group id="3" role="path" />
   </steering_groups>
   <articulations>
     <longitudinal_pos>-4.500</longitudinal_pos>
+    <longitudinal_pos type="rigid">-7.200</longitudinal_pos>
   </articulations>
   <body_segments>
     <segment index="0">
       <width>2.500</width>
       <front_longitudinal>1.400</front_longitudinal>
-      <rear_longitudinal>-4.500</rear_longitudinal>
+      <rear_longitudinal>-6.200</rear_longitudinal>
+      <profile_polygon>
+        <point x="-6.200" z="0.550" />
+        <point x="-6.200" z="3.200" />
+        <point x="1.400" z="3.200" />
+        <point x="1.400" z="0.550" />
+      </profile_polygon>
     </segment>
-    <segment index="1">
-      <width>4.200</width>
+    <segment index="1" role="linkage" hitch_end="front">
+      <width>0.450</width>
       <front_longitudinal>-4.500</front_longitudinal>
+      <rear_longitudinal>-7.200</rear_longitudinal>
+      <profile_polygon>
+        <point x="-7.200" z="0.550" />
+        <point x="-7.200" z="1.200" />
+        <point x="-4.500" z="1.200" />
+        <point x="-4.500" z="0.550" />
+      </profile_polygon>
+    </segment>
+    <segment index="2">
+      <width>4.200</width>
+      <front_longitudinal>-7.200</front_longitudinal>
       <rear_longitudinal>-25.670</rear_longitudinal>
+      <profile_polygon>
+        <point x="-25.670" z="0.550" />
+        <point x="-25.670" z="2.400" />
+        <point x="-7.200" z="2.400" />
+        <point x="-7.200" z="0.550" />
+      </profile_polygon>
     </segment>
   </body_segments>
   <axles>
@@ -51,52 +76,59 @@
     </axle>
     <axle index="3">
       <longitudinal_pos>-8.000</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="4">
       <longitudinal_pos>-9.830</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="5">
       <longitudinal_pos>-11.660</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="6">
       <longitudinal_pos>-13.490</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="7">
       <longitudinal_pos>-15.320</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="8">
       <longitudinal_pos>-17.150</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="9">
       <longitudinal_pos>-18.980</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="10">
       <longitudinal_pos>-20.810</longitudinal_pos>
@@ -104,7 +136,7 @@
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
       <max_steer_angle_deg>35.0</max_steer_angle_deg>
-      <steering_group>1</steering_group>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="11">
       <longitudinal_pos>-22.640</longitudinal_pos>
@@ -112,7 +144,7 @@
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
       <max_steer_angle_deg>35.0</max_steer_angle_deg>
-      <steering_group>1</steering_group>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="12">
       <longitudinal_pos>-24.470</longitudinal_pos>
@@ -120,7 +152,7 @@
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
       <max_steer_angle_deg>35.0</max_steer_angle_deg>
-      <steering_group>1</steering_group>
+      <steering_group>3</steering_group>
     </axle>
   </axles>
   <vertical_profile>
@@ -128,5 +160,6 @@
     <ground_clearance_m>0.20</ground_clearance_m>
     <body_depth_m>0.45</body_depth_m>
     <trailer_tangent_window_m>8.0</trailer_tangent_window_m>
+    <body_height_m>3.20</body_height_m>
   </vertical_profile>
 </vehicle>

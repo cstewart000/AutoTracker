@@ -11,7 +11,11 @@ from typing import Any, Sequence
 
 from .clearance import ClearanceResult, compute_clearance
 from .config import ProjectConfig, load_config
-from .dxf_io import load_dxf, read_carriageway_hatch, read_steering_path
+from .dxf_io import (
+    load_dxf,
+    read_carriageway_hatch,
+    read_steering_alignment,
+)
 from .envelope import swept_envelope_polygon
 from .kinematics import densify_path
 from .path_follow import follow_path
@@ -53,7 +57,9 @@ class AnalysisResult:
     carriageway_xy: list[tuple[float, float]] | None = None
     plot_path: Path | None = None
     animation_path: Path | None = None
+    animation: dict[str, Any] | None = None
     dxf_path: Path | None = None
+    dwg_path: Path | None = None
     report_json_path: Path | None = None
     report_text_path: Path | None = None
     message: str = ""
@@ -80,10 +86,12 @@ class AnalysisResult:
             "positions_sample": _downsample_positions(self.positions, 200),
             "envelope_outer": self.envelope_outer,
             "carriageway_xy": self.carriageway_xy,
+            "animation": self.animation,
             "files": {
                 "plot": rel(self.plot_path),
                 "animation": rel(self.animation_path),
                 "dxf": rel(self.dxf_path),
+                "dwg": rel(self.dwg_path),
                 "report_json": rel(self.report_json_path),
                 "report_text": rel(self.report_text_path),
                 "run_dir": str(self.run_dir),
@@ -111,6 +119,68 @@ def _downsample_positions(
     if sampled[-1] is not positions[-1]:
         sampled = list(sampled) + [positions[-1]]
     return [[float(p[0]), float(p[1]), float(p[2])] for p in sampled]
+
+
+def _pick_indices(n: int, max_n: int) -> list[int]:
+    if n <= 0:
+        return []
+    if n <= max_n:
+        return list(range(n))
+    return [int(round(i * (n - 1) / (max_n - 1))) for i in range(max_n)]
+
+
+def build_web_animation(
+    vehicle,
+    positions: Sequence[tuple[float, float, float]],
+    segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None,
+    steer_angles: Sequence[float] | None,
+    *,
+    path_xy: Sequence[tuple[float, float]] | None = None,
+    max_frames: int = 160,
+    fps: int = 16,
+) -> dict[str, Any] | None:
+    """Compact frame list + plan outline for the web canvas player."""
+    if not positions:
+        return None
+    from .vehicle_draw import axle_positions_world
+    from .vehicle_json import editor_outline
+
+    idx = _pick_indices(len(positions), max_frames)
+    frames: list[dict[str, Any]] = []
+    for i in idx:
+        x, y, h = positions[i]
+        fr: dict[str, Any] = {"x": float(x), "y": float(y), "h": float(h)}
+        primary = 0.0
+        if steer_angles is not None and i < len(steer_angles):
+            primary = float(steer_angles[i])
+            fr["steer"] = primary
+        row = None
+        if segment_poses is not None and i < len(segment_poses) and segment_poses[i]:
+            row = segment_poses[i]
+            fr["segments"] = [
+                {"x": float(p[0]), "y": float(p[1]), "h": float(p[2])}
+                for p in row
+            ]
+        axles_w = axle_positions_world(vehicle, x, y, h, row)
+        axle_steer: list[float] = []
+        for ai, (ax_x, ax_y, _is_steer) in enumerate(axles_w):
+            deg = float(vehicle.get_steer_angle_for_axle(ai, primary))
+            if path_xy is not None and hasattr(vehicle, "path_steer_deg"):
+                axle_obj = vehicle.axles[ai]
+                seg = vehicle.get_segment_for_axle(axle_obj)
+                wh = row[seg][2] if row is not None and seg < len(row) else h
+                ps = vehicle.path_steer_deg(ai, ax_x, ax_y, wh, path_xy)
+                if ps is not None:
+                    deg = float(ps)
+            axle_steer.append(deg)
+        fr["axle_steer"] = axle_steer
+        frames.append(fr)
+    return {
+        "fps": fps,
+        "mode": "plan",
+        "outline": editor_outline(vehicle),
+        "frames": frames,
+    }
 
 
 def _envelope_ring(env) -> list[tuple[float, float]] | None:
@@ -155,10 +225,39 @@ def run_analysis(
     design = load_vehicle(cfg.design_vehicle)
 
     path_pts: list[tuple[float, float]] | None = None
+    alignment = None
     carriageway = None
     doc = load_dxf(cfg.dxf.input_file) if cfg.dxf.input_file else None
     if doc:
-        path_pts = read_steering_path(doc, cfg.dxf.steering_layer)
+        from .alignment import preferred_turn_radius_m
+
+        arts0 = getattr(design, "articulation_positions_m", None) or (
+            [design.articulation_longitudinal_m]
+            if getattr(design, "articulation_longitudinal_m", None) is not None
+            else []
+        )
+        if arts0:
+            wb0 = max(0.1, 0.0 - arts0[0])
+        else:
+            rear0 = min((a.longitudinal_pos for a in design.axles), default=-4.0)
+            wb0 = max(0.1, 0.0 - rear0)
+        max_steer0 = cfg.turning.max_steer_angle_deg
+        for a in design.axles:
+            if a.is_steering and a.max_steer_angle_deg is not None:
+                max_steer0 = min(max_steer0, a.max_steer_angle_deg)
+        fillet_r = preferred_turn_radius_m(
+            min_turning_radius_m=cfg.turning.stop_lock.min_turning_radius_m,
+            wheelbase_m=wb0,
+            max_steer_deg=max_steer0,
+        )
+        alignment = read_steering_alignment(
+            doc,
+            cfg.dxf.steering_layer,
+            max_seg_m=cfg.simulation.densify_arcs_to,
+            fillet_corners=not cfg.simulation.vertical_plane,
+            fillet_radius_m=fillet_r,
+        )
+        path_pts = alignment.points
         carriageway = read_carriageway_hatch(doc, cfg.dxf.carriageway_layer)
     if not path_pts or len(path_pts) < 2:
         if not doc:
@@ -191,7 +290,15 @@ def run_analysis(
             cfg, design, doc, path_pts, run_dir, dxf_out, write_files
         )
     return _run_plan(
-        cfg, design, doc, path_pts, carriageway, run_dir, dxf_out, write_files
+        cfg,
+        design,
+        doc,
+        path_pts,
+        carriageway,
+        run_dir,
+        dxf_out,
+        write_files,
+        alignment=alignment,
     )
 
 
@@ -204,6 +311,7 @@ def _run_plan(
     run_dir: Path,
     dxf_out: str | Path | None,
     write_files: bool,
+    alignment=None,
 ) -> AnalysisResult:
     max_steer = cfg.turning.max_steer_angle_deg
     for a in design.axles:
@@ -211,16 +319,26 @@ def _run_plan(
             max_steer = min(max_steer, a.max_steer_angle_deg)
     speed_m_per_s = cfg.turning.design_speed_kmh / 3.6
     pts = densify_path(path_pts, cfg.simulation.densify_arcs_to).tolist()
-    arts = getattr(design, "articulation_positions_m", None) or (
-        [design.articulation_longitudinal_m]
-        if getattr(design, "articulation_longitudinal_m", None) is not None
-        else []
+    arts = list(design._art_list()) if hasattr(design, "_art_list") else (
+        list(getattr(design, "articulation_positions_m", None) or [])
     )
-    if arts:
-        wheelbase_m = max(0.1, 0.0 - arts[0])
+    steer_ax = design.steering_axle
+    seg0 = design.get_segment_for_axle(steer_ax) if steer_ax is not None else 0
+    drives = [
+        a
+        for a in design.axles
+        if (not a.is_steering) and design.get_segment_for_axle(a) == seg0
+    ]
+    if steer_ax is not None and drives:
+        wheelbase_m = max(
+            0.1,
+            abs(steer_ax.longitudinal_pos - min(a.longitudinal_pos for a in drives)),
+        )
+    elif arts:
+        wheelbase_m = max(0.1, abs(arts[0]))
     else:
         rear_pos = min((a.longitudinal_pos for a in design.axles), default=-4.0)
-        wheelbase_m = max(0.1, 0.0 - rear_pos)
+        wheelbase_m = max(0.1, abs(rear_pos))
     lookahead_m = max(3.0, 2.0 * cfg.simulation.step_size_m)
     lock_mode = "stop_lock ON" if cfg.turning.stop_lock.enabled else "stop_lock OFF"
     logger.info(
@@ -290,8 +408,25 @@ def _run_plan(
     out_prefix = (
         Path(cfg.dxf.input_file).stem + "_" if cfg.dxf.input_file else "out_"
     )
-    plot_path = anim_path = dxf_path = json_path = text_path = None
+    plot_path = anim_path = dxf_path = dwg_path = json_path = text_path = None
     cw_xy = list(carriageway.exterior.coords) if carriageway else None
+    from .dxf_io import collect_vehicle_snapshots
+
+    curves = alignment.curves if alignment is not None else []
+    movements = alignment.movements if alignment is not None else []
+    snapshots = collect_vehicle_snapshots(
+        positions,
+        curves,
+        path_pts=path_pts,
+        movements=movements,
+        vehicle=design,
+        segment_poses=segment_poses,
+    )
+    if snapshots:
+        logger.info(
+            "Vehicle snapshots: %s",
+            ", ".join(f"{lab}@{idx}" for idx, lab in snapshots),
+        )
 
     if write_files:
         if "text" in cfg.output.report:
@@ -301,7 +436,7 @@ def _run_plan(
             json_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}report.json"
             write_json_report(report_data, json_path)
         if cfg.output.dxf and doc and positions:
-            from .dxf_io import write_swept_layers
+            from .dxf_io import convert_dxf_to_dwg, write_swept_layers
 
             write_swept_layers(
                 doc,
@@ -312,6 +447,10 @@ def _run_plan(
                 None,
                 vehicle=design,
                 segment_poses=segment_poses,
+                steer_angles=steer_hist,
+                snapshots=snapshots,
+                curves=curves,
+                path_xy=path_pts,
             )
             if dxf_out:
                 dxf_path = Path(dxf_out)
@@ -325,6 +464,7 @@ def _run_plan(
                 )
             doc.saveas(str(dxf_path))
             logger.info("Saved DXF: %s", dxf_path)
+            dwg_path = convert_dxf_to_dwg(dxf_path)
         if cfg.output.plot and path_pts and positions:
             plot_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}plot.png"
             save_plot(
@@ -335,20 +475,31 @@ def _run_plan(
                 vehicle=design,
                 steer_angles=steer_hist,
                 segment_poses=segment_poses,
+                snapshots=snapshots,
             )
         if cfg.output.animation and path_pts and positions:
-            anim_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}animation.gif"
-            logger.info("Generating animation (%d frames)...", len(positions))
-            save_animation(
-                path_pts,
-                positions,
-                cw_xy,
-                str(anim_path),
-                vehicle=design,
-                fps=cfg.output.animation_fps,
-                steer_angles=steer_hist,
-                segment_poses=segment_poses,
-            )
+            dest = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}animation.gif"
+            logger.info("Generating animation GIF (%d sim steps)...", len(positions))
+            try:
+                save_animation(
+                    path_pts,
+                    positions,
+                    cw_xy,
+                    str(dest),
+                    vehicle=design,
+                    fps=cfg.output.animation_fps,
+                    steer_angles=steer_hist,
+                    segment_poses=segment_poses,
+                    max_frames=48,
+                )
+            except Exception:
+                logger.exception("Animation GIF failed")
+            if dest.is_file() and dest.stat().st_size > 0:
+                anim_path = dest
+
+    web_anim = build_web_animation(
+        design, positions, segment_poses, steer_hist, path_xy=path_pts
+    )
 
     return AnalysisResult(
         ok=True,
@@ -363,7 +514,9 @@ def _run_plan(
         carriageway_xy=[(float(x), float(y)) for x, y in cw_xy] if cw_xy else None,
         plot_path=plot_path,
         animation_path=anim_path,
+        animation=web_anim,
         dxf_path=dxf_path,
+        dwg_path=dwg_path,
         report_json_path=json_path,
         report_text_path=text_path,
         message="Plan swept-path analysis complete",
@@ -463,19 +616,52 @@ def _run_vertical(
                 path_list, frames, plot_path, vp, design, path
             )
         if cfg.output.animation and frames:
-            anim_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}animation.gif"
+            dest = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}animation.gif"
             logger.info(
-                "Writing vertical animation (%d frames) → %s", len(frames), anim_path
+                "Writing vertical animation (%d frames) → %s", len(frames), dest
             )
-            save_vertical_animation(
-                path_list,
-                frames,
-                anim_path,
-                vp,
-                design,
-                path,
-                fps=cfg.output.animation_fps,
-            )
+            try:
+                save_vertical_animation(
+                    path_list,
+                    frames,
+                    dest,
+                    vp,
+                    design,
+                    path,
+                    fps=cfg.output.animation_fps,
+                    max_frames=48,
+                )
+            except Exception:
+                logger.exception("Vertical animation GIF failed")
+            if dest.is_file() and dest.stat().st_size > 0:
+                anim_path = dest
+
+    web_anim = None
+    if frames:
+        idx = _pick_indices(len(frames), 160)
+        web_anim = {
+            "fps": 12,
+            "mode": "vertical",
+            "wheel_radius_m": float(vp.wheel_radius_m),
+            "frames": [
+                {
+                    "s": float(frames[i].s_ref),
+                    "axles": [
+                        {
+                            "s": float(s),
+                            "z": float(zw),
+                            "zg": float(zg),
+                        }
+                        for s, zw, zg in zip(
+                            frames[i].axle_s,
+                            frames[i].z_wheel_center,
+                            frames[i].z_ground,
+                        )
+                    ],
+                }
+                for i in idx
+            ],
+        }
 
     return AnalysisResult(
         ok=True,
@@ -487,6 +673,7 @@ def _run_vertical(
         envelope_outer=extent_ring,
         plot_path=plot_path,
         animation_path=anim_path,
+        animation=web_anim,
         dxf_path=dxf_path,
         report_json_path=json_path,
         report_text_path=text_path,

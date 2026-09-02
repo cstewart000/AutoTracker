@@ -49,11 +49,12 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message
 logger = logging.getLogger("webapp")
 
 ROOT = Path(__file__).resolve().parent.parent
-VEHICLES_DIR = ROOT / "vehicles"
+VEHICLES_DIR = Path(os.environ.get("AUTOTRACKER_VEHICLES_DIR", ROOT / "vehicles"))
 INPUT_MODELS = ROOT / "input models"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 JOBS_DIR = Path(os.environ.get("AUTOTRACKER_JOBS_DIR", ROOT / "web_jobs"))
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
+_RESERVED_VEHICLE_IDS = frozenset({"validate", "export-xml", "export_xml", "save"})
 
 app = FastAPI(
     title="AutoTracker / pySweptPath",
@@ -73,6 +74,12 @@ class TurnProfileRequest(BaseModel):
 
 class VehicleValidateRequest(BaseModel):
     vehicle: dict
+
+
+class VehicleSaveRequest(BaseModel):
+    vehicle: dict
+    id: str | None = None
+    overwrite: bool = True
 
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -110,15 +117,45 @@ def _list_demos() -> list[dict[str, Any]]:
     return demos
 
 
-def _vehicle_path(vehicle_id: str) -> Path:
-    # Accept stem or filename
-    name = vehicle_id if vehicle_id.endswith(".xml") else f"{vehicle_id}.xml"
-    path = (VEHICLES_DIR / Path(name).name).resolve()
-    if not str(path).startswith(str(VEHICLES_DIR.resolve())):
+def _safe_vehicle_id(vehicle_id: str) -> str:
+    text = (vehicle_id or "").strip()
+    if text.lower().endswith(".xml"):
+        text = text[:-4]
+    text = Path(text).name
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in text).strip("_")
+    if not safe:
+        raise HTTPException(400, "Invalid vehicle id")
+    if safe.lower() in _RESERVED_VEHICLE_IDS:
+        raise HTTPException(400, f"Reserved vehicle id: {safe}")
+    return safe[:80]
+
+
+def _vehicle_dest(vehicle_id: str) -> Path:
+    stem = _safe_vehicle_id(vehicle_id)
+    base = VEHICLES_DIR.resolve()
+    path = (VEHICLES_DIR / f"{stem}.xml").resolve()
+    if not str(path).startswith(str(base)):
         raise HTTPException(400, "Invalid vehicle path")
+    return path
+
+
+def _vehicle_path(vehicle_id: str) -> Path:
+    path = _vehicle_dest(vehicle_id)
     if not path.is_file():
         raise HTTPException(404, f"Vehicle not found: {vehicle_id}")
     return path
+
+
+def _id_from_name(name: str) -> str:
+    return _safe_vehicle_id(name or "vehicle")
+
+
+def _saved_vehicle_payload(v, path: Path) -> dict[str, Any]:
+    data = vehicle_to_dict(v)
+    data["id"] = path.stem
+    data["file"] = path.name
+    data["outline"] = editor_outline(v)
+    return data
 
 
 def _build_cfg(
@@ -240,6 +277,72 @@ def api_vehicle_export_xml(body: VehicleValidateRequest) -> Response:
             "Content-Disposition": f'attachment; filename="{path.name}"',
         },
     )
+
+
+def _write_library_vehicle(v, dest: Path) -> dict[str, Any]:
+    try:
+        write_vehicle(v, dest)
+        loaded = load_vehicle(dest)
+    except Exception as e:
+        raise HTTPException(500, f"Failed to write vehicle: {e}") from e
+    return _saved_vehicle_payload(loaded, dest)
+
+
+@app.post("/api/vehicles/save")
+def api_vehicle_save(body: VehicleSaveRequest) -> dict[str, Any]:
+    """Write editor vehicle JSON into the library (overwrite or save-as)."""
+    try:
+        v = vehicle_from_dict(body.vehicle)
+    except Exception as e:
+        raise HTTPException(400, f"Invalid vehicle: {e}") from e
+    vehicle_id = body.id or _id_from_name(v.name)
+    dest = _vehicle_dest(vehicle_id)
+    if dest.is_file() and not body.overwrite:
+        raise HTTPException(
+            409,
+            f"Vehicle '{dest.stem}' already exists. Pass overwrite=true to replace it.",
+        )
+    created = not dest.is_file()
+    payload = _write_library_vehicle(v, dest)
+    payload["created"] = created
+    payload["saved"] = True
+    return payload
+
+
+@app.put("/api/vehicles/{vehicle_id}")
+def api_vehicle_put(vehicle_id: str, body: VehicleValidateRequest) -> dict[str, Any]:
+    """Overwrite (or create) a library vehicle by id."""
+    try:
+        v = vehicle_from_dict(body.vehicle)
+    except Exception as e:
+        raise HTTPException(400, f"Invalid vehicle: {e}") from e
+    dest = _vehicle_dest(vehicle_id)
+    created = not dest.is_file()
+    payload = _write_library_vehicle(v, dest)
+    payload["created"] = created
+    payload["saved"] = True
+    return payload
+
+
+@app.post("/api/vehicles")
+def api_vehicle_create(body: VehicleSaveRequest) -> dict[str, Any]:
+    """Create a new library vehicle. Uses id or a slug of the name."""
+    try:
+        v = vehicle_from_dict(body.vehicle)
+    except Exception as e:
+        raise HTTPException(400, f"Invalid vehicle: {e}") from e
+    vehicle_id = body.id or _id_from_name(v.name)
+    dest = _vehicle_dest(vehicle_id)
+    if dest.is_file() and not body.overwrite:
+        raise HTTPException(
+            409,
+            f"Vehicle '{dest.stem}' already exists. Pass overwrite=true or pick another id.",
+        )
+    created = not dest.is_file()
+    payload = _write_library_vehicle(v, dest)
+    payload["created"] = created
+    payload["saved"] = True
+    return payload
 
 
 @app.post("/api/turn-profiles")

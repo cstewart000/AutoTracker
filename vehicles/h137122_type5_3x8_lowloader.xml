@@ -5,31 +5,64 @@
     <source>Powerlink Queensland A1-H-137122</source>
     <units>metres</units>
     <reference>A1-H-137122-106</reference>
-    <notes>Overall 19600 mm typical. 3×8 wheel low loader with dolly. Body 4200 mm. Min turning ~R9000/R20000. Min vertical curve R14 m.</notes>
+    <notes>Overall 19600 mm typical. 3×8 wheel low loader with dolly. 1250 mm gooseneck linkage into the dolly; turntable hinge into the loader. Body 4200 mm. Min turning ~R9000/R20000. Min vertical curve R14 m.</notes>
   </metadata>
   <steering_groups>
     <group id="0" role="primary" />
-    <group id="1" role="subordinate" ref="0" inverse="true" />
+    <group id="2" role="path" />
+    <group id="3" role="path" />
+    <group id="4" role="path" />
+    <group id="5" role="path" />
   </steering_groups>
   <articulations>
     <longitudinal_pos>-4.500</longitudinal_pos>
+    <longitudinal_pos type="rigid">-5.700</longitudinal_pos>
     <longitudinal_pos>-8.460</longitudinal_pos>
   </articulations>
   <body_segments>
     <segment index="0">
       <width>2.500</width>
       <front_longitudinal>1.400</front_longitudinal>
-      <rear_longitudinal>-4.500</rear_longitudinal>
+      <rear_longitudinal>-6.200</rear_longitudinal>
+      <profile_polygon>
+        <point x="-6.200" z="0.500" />
+        <point x="-6.200" z="3.200" />
+        <point x="1.400" z="3.200" />
+        <point x="1.400" z="0.500" />
+      </profile_polygon>
     </segment>
-    <segment index="1">
-      <width>2.500</width>
+    <segment index="1" role="linkage" hitch_end="front">
+      <width>0.450</width>
       <front_longitudinal>-4.500</front_longitudinal>
-      <rear_longitudinal>-8.460</rear_longitudinal>
+      <rear_longitudinal>-5.700</rear_longitudinal>
+      <profile_polygon>
+        <point x="-5.700" z="0.500" />
+        <point x="-5.700" z="1.100" />
+        <point x="-4.500" z="1.100" />
+        <point x="-4.500" z="0.500" />
+      </profile_polygon>
     </segment>
     <segment index="2">
+      <width>2.500</width>
+      <front_longitudinal>-5.700</front_longitudinal>
+      <rear_longitudinal>-8.460</rear_longitudinal>
+      <profile_polygon>
+        <point x="-8.460" z="0.500" />
+        <point x="-8.460" z="1.500" />
+        <point x="-5.700" z="1.500" />
+        <point x="-5.700" z="0.500" />
+      </profile_polygon>
+    </segment>
+    <segment index="3">
       <width>4.200</width>
       <front_longitudinal>-8.460</front_longitudinal>
       <rear_longitudinal>-18.200</rear_longitudinal>
+      <profile_polygon>
+        <point x="-18.200" z="0.500" />
+        <point x="-18.200" z="2.200" />
+        <point x="-8.460" z="2.200" />
+        <point x="-8.460" z="0.500" />
+      </profile_polygon>
     </segment>
   </body_segments>
   <axles>
@@ -57,31 +90,35 @@
     </axle>
     <axle index="3">
       <longitudinal_pos>-5.750</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>2.050</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>2</steering_group>
     </axle>
     <axle index="4">
       <longitudinal_pos>-8.060</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>2.050</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>3</steering_group>
     </axle>
     <axle index="5">
       <longitudinal_pos>-9.960</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>4</steering_group>
     </axle>
     <axle index="6">
       <longitudinal_pos>-11.790</longitudinal_pos>
-      <is_steering>false</is_steering>
+      <is_steering>true</is_steering>
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
-      <steering_group>0</steering_group>
+      <max_steer_angle_deg>35.0</max_steer_angle_deg>
+      <steering_group>5</steering_group>
     </axle>
     <axle index="7">
       <longitudinal_pos>-13.620</longitudinal_pos>
@@ -89,7 +126,7 @@
       <track_width>3.800</track_width>
       <tyre_width>0.400</tyre_width>
       <max_steer_angle_deg>35.0</max_steer_angle_deg>
-      <steering_group>1</steering_group>
+      <steering_group>5</steering_group>
     </axle>
   </axles>
   <vertical_profile>
@@ -97,5 +134,6 @@
     <ground_clearance_m>0.10</ground_clearance_m>
     <body_depth_m>0.30</body_depth_m>
     <trailer_tangent_window_m>4.0</trailer_tangent_window_m>
+    <body_height_m>3.20</body_height_m>
   </vertical_profile>
 </vehicle>

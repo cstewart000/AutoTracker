@@ -88,4 +88,35 @@ def test_run_analysis_rectangle(tmp_path):
     assert result.plot_path and result.plot_path.exists()
     public = result.to_public_dict()
     assert "report" in public
-    assert public["ok"] is True
+    anim = public.get("animation") or {}
+    assert anim.get("frames")
+    assert anim["outline"]["bodies"]
+    assert "x" in anim["frames"][0]
+
+
+def test_simulate_api_returns_animation_frames(tmp_path, monkeypatch):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    import webapp.main as main
+    import pysweptpath.analysis as analysis
+
+    monkeypatch.setattr(main, "JOBS_DIR", tmp_path)
+    monkeypatch.setattr(analysis, "save_animation", lambda *a, **k: None)
+    client = TestClient(main.app)
+    res = client.post(
+        "/api/simulate",
+        data={
+            "vehicle": "semi_wb50",
+            "demo": "rectangle_20x60",
+            "animation": "true",
+            "step_size_m": "1.0",
+        },
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data.get("ok") is True
+    frames = (data.get("animation") or {}).get("frames") or []
+    assert len(frames) > 5
+    assert "h" in frames[0]
+    assert data["animation"]["outline"]["bodies"]

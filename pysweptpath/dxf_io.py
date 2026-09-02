@@ -1,9 +1,16 @@
 """DXF read/write: steering path (polyline) and carriageway (hatch). See PDR §2."""
 
+from __future__ import annotations
+
 import logging
 import math
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Sequence
+
+from .alignment import AlignmentCurve, SteeringAlignment, _angle_sweep
 
 logger = logging.getLogger(__name__)
 
@@ -15,22 +22,234 @@ except ImportError:
     Drawing = None
 
 
-def read_steering_path(doc: "Drawing", layer: str) -> list[tuple[float, float]]:
-    """Extract polyline points from layer. Returns list of (x,y)."""
+def bulge_arc_geometry(
+    p1: tuple[float, float], p2: tuple[float, float], bulge: float
+) -> tuple[tuple[float, float], float, float, float]:
+    """Return (center, start_angle, sweep, radius) for a bulge segment.
+
+    Positive bulge is AutoCAD CCW from p1 to p2.
+    """
+    if ezdxf is None:
+        raise RuntimeError("ezdxf is required")
+    from ezdxf.math import bulge_center
+
+    center = bulge_center(p1, p2, bulge)
+    cx, cy = float(center.x), float(center.y)
+    radius = math.hypot(p1[0] - cx, p1[1] - cy)
+    sa = math.atan2(p1[1] - cy, p1[0] - cx)
+    ea = math.atan2(p2[1] - cy, p2[0] - cx)
+    sweep = _angle_sweep(sa, ea, bulge > 0.0)
+    return (cx, cy), sa, sweep, radius
+
+
+def flatten_bulge_segment(
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    bulge: float,
+    max_seg_m: float,
+) -> list[tuple[float, float]]:
+    """Sample a bulge arc from p1 to p2, returning points after p1 (includes p2)."""
+    if abs(bulge) < 1e-10:
+        return [p2]
+    (cx, cy), sa, sweep, radius = bulge_arc_geometry(p1, p2, bulge)
+    arc_len = abs(sweep) * max(radius, 1e-9)
+    n = max(2, int(math.ceil(arc_len / max(max_seg_m, 1e-6))))
+    out: list[tuple[float, float]] = []
+    for k in range(1, n + 1):
+        a = sa + sweep * (k / n)
+        out.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+    return out
+
+
+def bulge_midpoint(
+    p1: tuple[float, float], p2: tuple[float, float], bulge: float
+) -> tuple[float, float]:
+    (cx, cy), sa, sweep, radius = bulge_arc_geometry(p1, p2, bulge)
+    a = sa + 0.5 * sweep
+    return (cx + radius * math.cos(a), cy + radius * math.sin(a))
+
+
+def _append_curve(
+    curves: list[AlignmentCurve],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    bulge: float,
+) -> None:
+    (cx, cy), _sa, sweep, radius = bulge_arc_geometry(p1, p2, bulge)
+    curves.append(
+        AlignmentCurve(
+            start=p1,
+            end=p2,
+            midpoint=bulge_midpoint(p1, p2, bulge),
+            center=(cx, cy),
+            radius=radius,
+            included_angle_deg=math.degrees(sweep),
+            index=len(curves) + 1,
+        )
+    )
+
+
+def _flatten_xyb(
+    verts: list[tuple[float, float, float]],
+    max_seg_m: float,
+    curves: list[AlignmentCurve],
+) -> list[tuple[float, float]]:
+    if not verts:
+        return []
+    pts = [(verts[0][0], verts[0][1])]
+    for i in range(len(verts) - 1):
+        x0, y0, b = verts[i]
+        x1, y1, _ = verts[i + 1]
+        p1, p2 = (x0, y0), (x1, y1)
+        if abs(b) >= 1e-10:
+            _append_curve(curves, p1, p2, b)
+            pts.extend(flatten_bulge_segment(p1, p2, b, max_seg_m))
+        else:
+            pts.append(p2)
+    return pts
+
+
+def _bulge_included_deg(
+    p1: tuple[float, float], p2: tuple[float, float], bulge: float
+) -> float:
+    _c, _sa, sweep, _r = bulge_arc_geometry(p1, p2, bulge)
+    return math.degrees(sweep)
+
+
+def read_steering_alignment(
+    doc: "Drawing",
+    layer: str,
+    max_seg_m: float = 0.10,
+    *,
+    fillet_corners: bool = False,
+    fillet_radius_m: float | None = None,
+) -> SteeringAlignment:
+    """Read steering layer. Plan mode can fillet sharp PIs into circular curves."""
+    aln = SteeringAlignment()
     if ezdxf is None:
         logger.error("ezdxf not installed")
-        return []
+        return aln
     msp = doc.modelspace()
-    points = []
-    for e in msp.query(f'LINE LWPOLYLINE POLYLINE[layer=="{layer}"]'):
-        if e.dxftype() == "LWPOLYLINE":
-            for p in e.get_points("xy"):
-                points.append((float(p[0]), float(p[1])))
-        elif e.dxftype() == "LINE":
-            points.append((float(e.dxf.start.x), float(e.dxf.start.y)))
-            points.append((float(e.dxf.end.x), float(e.dxf.end.y)))
-    logger.info("Read %d points from steering layer %s", len(points), layer)
-    return points
+    raw_polylines: list[list[tuple[float, float, float]]] = []
+    extra_arcs: list[AlignmentCurve] = []
+    extra_arc_pts: list[list[tuple[float, float]]] = []
+
+    for e in msp.query(f'LINE LWPOLYLINE POLYLINE ARC[layer=="{layer}"]'):
+        kind = e.dxftype()
+        if kind == "LWPOLYLINE":
+            raw_polylines.append(
+                [(float(p[0]), float(p[1]), float(p[2])) for p in e.get_points("xyb")]
+            )
+        elif kind == "POLYLINE":
+            verts = []
+            for v in e.vertices:
+                if hasattr(v.dxf, "location"):
+                    loc = v.dxf.location
+                    bulge = float(getattr(v.dxf, "bulge", 0.0) or 0.0)
+                    verts.append((float(loc.x), float(loc.y), bulge))
+            if verts:
+                raw_polylines.append(verts)
+        elif kind == "LINE":
+            p0 = (float(e.dxf.start.x), float(e.dxf.start.y))
+            p1 = (float(e.dxf.end.x), float(e.dxf.end.y))
+            raw_polylines.append([(p0[0], p0[1], 0.0), (p1[0], p1[1], 0.0)])
+        elif kind == "ARC":
+            cx, cy = float(e.dxf.center.x), float(e.dxf.center.y)
+            radius = float(e.dxf.radius)
+            sa = math.radians(float(e.dxf.start_angle))
+            ea = math.radians(float(e.dxf.end_angle))
+            sweep = _angle_sweep(sa, ea, True)
+            p_start = (cx + radius * math.cos(sa), cy + radius * math.sin(sa))
+            p_end = (cx + radius * math.cos(ea), cy + radius * math.sin(ea))
+            mid_a = sa + 0.5 * sweep
+            p_mid = (cx + radius * math.cos(mid_a), cy + radius * math.sin(mid_a))
+            extra_arcs.append(
+                AlignmentCurve(
+                    start=p_start,
+                    end=p_end,
+                    midpoint=p_mid,
+                    center=(cx, cy),
+                    radius=radius,
+                    included_angle_deg=math.degrees(sweep),
+                    index=0,
+                )
+            )
+            arc_len = abs(sweep) * max(radius, 1e-9)
+            n = max(2, int(math.ceil(arc_len / max(max_seg_m, 1e-6))))
+            pts = [p_start]
+            for k in range(1, n + 1):
+                a = sa + sweep * (k / n)
+                pts.append((cx + radius * math.cos(a), cy + radius * math.sin(a)))
+            extra_arc_pts.append(pts)
+
+    from .alignment import merge_designed_and_filleted
+
+    for verts in raw_polylines:
+        if fillet_corners and fillet_radius_m is not None and len(verts) >= 3:
+            piece = merge_designed_and_filleted(
+                verts,
+                preferred_radius_m=fillet_radius_m,
+                max_seg_m=max_seg_m,
+                flatten_xyb_fn=_flatten_xyb,
+                bulge_included_deg_fn=_bulge_included_deg,
+            )
+        else:
+            piece = SteeringAlignment()
+            piece.points = _flatten_xyb(verts, max_seg_m, piece.curves)
+        _append_alignment(aln, piece)
+
+    for curve, pts in zip(extra_arcs, extra_arc_pts):
+        curve.index = len(aln.curves) + 1
+        aln.curves.append(curve)
+        start_i = len(aln.points)
+        if aln.points and pts and aln.points[-1] == pts[0]:
+            aln.points.extend(pts[1:])
+        else:
+            aln.points.extend(pts)
+        if len(aln.points) - start_i >= 2:
+            aln.movements.append((start_i, len(aln.points) - 1))
+
+    from .alignment import detect_sampled_curves
+
+    n_sampled = detect_sampled_curves(aln)
+    logger.info(
+        "Read %d steering points, %d curve(s) on layer %s (fillet=%s sampled=%d)",
+        len(aln.points),
+        len(aln.curves),
+        layer,
+        bool(fillet_corners),
+        n_sampled,
+    )
+    return aln
+
+
+def _append_alignment(dst: SteeringAlignment, src: SteeringAlignment) -> None:
+    start_i = len(dst.points)
+    if dst.points and src.points and dst.points[-1] == src.points[0]:
+        dst.points.extend(src.points[1:])
+        start_i -= 1
+    else:
+        dst.points.extend(src.points)
+    for c in src.curves:
+        dst.curves.append(
+            AlignmentCurve(
+                start=c.start,
+                end=c.end,
+                midpoint=c.midpoint,
+                center=c.center,
+                radius=c.radius,
+                included_angle_deg=c.included_angle_deg,
+                index=len(dst.curves) + 1,
+            )
+        )
+    end_i = len(dst.points)
+    if end_i - start_i >= 2:
+        dst.movements.append((start_i, end_i - 1))
+
+
+def read_steering_path(doc: "Drawing", layer: str) -> list[tuple[float, float]]:
+    """Extract polyline points from layer (arcs/bulges flattened). Returns list of (x,y)."""
+    return read_steering_alignment(doc, layer).points
 
 
 def read_carriageway_hatch(doc: "Drawing", layer: str):
@@ -103,6 +322,177 @@ def _vehicle_outline_local(vehicle):
     return out
 
 
+def _ensure_layer(doc: "Drawing", name: str, color: int | None = None) -> None:
+    existing = [l.dxf.name for l in doc.layers]
+    if name not in existing:
+        if color is not None:
+            doc.layers.add(name, color=color)
+        else:
+            doc.layers.add(name)
+
+
+def _add_closed_poly(layout, pts, layer: str, color: int | None = None):
+    if not pts or len(pts) < 2:
+        return None
+    attribs: dict = {"layer": layer}
+    if color is not None:
+        attribs["color"] = color
+    return layout.add_lwpolyline(pts, close=True, dxfattribs=attribs)
+
+
+def _safe_group_name(name: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in name)
+    return (cleaned or "VEH")[:31]
+
+
+def write_vehicle_snapshot(
+    doc: "Drawing",
+    prefix: str,
+    label: str,
+    index: int,
+    primitives,
+    body_color: int,
+) -> object | None:
+    """Write one full vehicle (as in the PNG) into a unique block + GROUP.
+
+    The INSERT is a single object (delete it to remove the vehicle). The GROUP
+    named ``{prefix}VEH_NN_LABEL`` also collects that insert for AutoCAD group
+    selection / erase.
+    """
+    if ezdxf is None or doc is None:
+        return None
+    layer = f"{prefix}vehicle_positions"
+    _ensure_layer(doc, layer, color=3)
+    blk_name = _safe_group_name(f"{prefix}VEH_{index:02d}_{label}")
+    n = 2
+    base = blk_name
+    while blk_name in doc.blocks:
+        blk_name = _safe_group_name(f"{base}_{n}")
+        n += 1
+    blk = doc.blocks.new(blk_name)
+    for poly in primitives.body_polys:
+        _add_closed_poly(blk, poly, layer, body_color)
+        if poly and len(poly) >= 3:
+            try:
+                hatch = blk.add_hatch(color=body_color)
+                hatch.dxf.layer = layer
+                hatch.paths.add_polyline_path(poly, is_closed=True)
+            except Exception:
+                pass
+    for wi, poly in enumerate(primitives.wheels):
+        is_steer = (
+            primitives.wheel_is_steering[wi]
+            if wi < len(primitives.wheel_is_steering)
+            else False
+        )
+        _add_closed_poly(blk, poly, layer, 1 if is_steer else 8)
+    for ax_x, ax_y, is_steer in primitives.axles:
+        if is_steer:
+            blk.add_circle(
+                (ax_x, ax_y),
+                0.18,
+                dxfattribs={"layer": layer, "color": 1},
+            )
+        else:
+            s = 0.15
+            _add_closed_poly(
+                blk,
+                [
+                    (ax_x - s, ax_y - s),
+                    (ax_x + s, ax_y - s),
+                    (ax_x + s, ax_y + s),
+                    (ax_x - s, ax_y + s),
+                ],
+                layer,
+                5,
+            )
+    for xa, ya in primitives.articulations:
+        s = 0.22
+        _add_closed_poly(
+            blk,
+            [(xa, ya + s), (xa + s, ya), (xa, ya - s), (xa - s, ya)],
+            layer,
+            30,
+        )
+    # Anchor text near the first body vertex
+    if primitives.body_polys and primitives.body_polys[0]:
+        tx, ty = primitives.body_polys[0][0]
+        text = blk.add_text(
+            label,
+            dxfattribs={"layer": layer, "height": 0.45, "color": body_color},
+        )
+        text.dxf.insert = (tx, ty + 0.6)
+
+    msp = doc.modelspace()
+    insert = msp.add_blockref(blk_name, (0.0, 0.0), dxfattribs={"layer": layer})
+    try:
+        grp_name = blk_name
+        k = 2
+        while doc.groups.has_entry(grp_name):
+            grp_name = _safe_group_name(f"{blk_name}_{k}")
+            k += 1
+        group = doc.groups.new(
+            grp_name,
+            description=f"Vehicle snapshot {label}",
+            selectable=True,
+        )
+        group.set_data([insert])
+    except Exception as exc:
+        logger.warning("Could not create DXF GROUP %s: %s", blk_name, exc)
+    return insert
+
+
+def collect_vehicle_snapshots(
+    positions: Sequence[tuple[float, float, float]],
+    curves: Sequence[AlignmentCurve] | None,
+    path_pts: Sequence[tuple[float, float]] | None = None,
+    movements: Sequence[tuple[int, int]] | None = None,
+    vehicle=None,
+    segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+) -> list[tuple[int, str]]:
+    """Indices into ``positions``: start/end of each movement, plus curve midpoints.
+
+    Curve snapshots place the vehicle so its body centroid sits on the
+    midpoint of each alignment curve.
+    """
+    from .vehicle_draw import nearest_body_index, nearest_position_index
+
+    if not positions:
+        return []
+    snaps: list[tuple[int, str]] = []
+    seen: set[int] = set()
+
+    def add(idx: int, label: str) -> None:
+        idx = max(0, min(int(idx), len(positions) - 1))
+        if idx in seen:
+            return
+        seen.add(idx)
+        snaps.append((idx, label))
+
+    multi = movements is not None and len(movements) > 1 and path_pts
+    if multi:
+        for mi, (a, b) in enumerate(movements, start=1):
+            if 0 <= a < len(path_pts):
+                add(nearest_position_index(positions, path_pts[a]), f"START{mi}")
+            if 0 <= b < len(path_pts):
+                add(nearest_position_index(positions, path_pts[b]), f"END{mi}")
+    else:
+        add(0, "START")
+        if len(positions) > 1:
+            add(len(positions) - 1, "END")
+
+    if curves:
+        for curve in curves:
+            add(
+                nearest_body_index(
+                    positions, curve.midpoint, vehicle, segment_poses
+                ),
+                f"CURVE{curve.index}",
+            )
+    snaps.sort(key=lambda item: item[0])
+    return snaps
+
+
 def write_swept_layers(
     doc: "Drawing",
     prefix: str,
@@ -112,59 +502,156 @@ def write_swept_layers(
     encroachment_pts: list | None = None,
     vehicle=None,
     segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None = None,
+    steer_angles: Sequence[float] | None = None,
+    snapshots: Sequence[tuple[int, str]] | None = None,
+    curves: Sequence[AlignmentCurve] | None = None,
+    path_xy: Sequence[tuple[float, float]] | None = None,
 ) -> None:
-    """Write swept outer/inner, encroachment, corner traces, and vehicle start/end blocks."""
+    """Write swept outer/inner, traces, true-arc turns, and vehicle GROUPs."""
     if ezdxf is None or doc is None:
         return
     msp = doc.modelspace()
+    if curves:
+        layer_arc = f"{prefix}alignment_arcs"
+        _ensure_layer(doc, layer_arc, color=4)
+        for curve in curves:
+            sa = math.atan2(
+                curve.start[1] - curve.center[1], curve.start[0] - curve.center[0]
+            )
+            ea = math.atan2(
+                curve.end[1] - curve.center[1], curve.end[0] - curve.center[0]
+            )
+            sweep = math.radians(curve.included_angle_deg)
+            # AutoCAD ARC is always CCW from start_angle to end_angle
+            if sweep >= 0:
+                start_deg, end_deg = math.degrees(sa), math.degrees(sa + sweep)
+            else:
+                start_deg, end_deg = math.degrees(sa + sweep), math.degrees(sa)
+            msp.add_arc(
+                center=curve.center,
+                radius=curve.radius,
+                start_angle=start_deg,
+                end_angle=end_deg,
+                dxfattribs={"layer": layer_arc, "color": 4},
+            )
     if outer_pts:
         layer = f"{prefix}outer"
-        if layer not in [l.dxf.name for l in doc.layers]:
-            doc.layers.add(layer)
-        msp.add_lwpolyline(outer_pts, dxfattribs={"layer": layer})
+        _ensure_layer(doc, layer, color=1)
+        msp.add_lwpolyline(outer_pts, close=True, dxfattribs={"layer": layer, "color": 1})
+        if len(outer_pts) >= 3:
+            try:
+                hatch = msp.add_hatch(color=2)
+                hatch.dxf.layer = layer
+                hatch.set_solid_fill()
+                hatch.dxf.color = 2
+                hatch.paths.add_polyline_path(outer_pts, is_closed=True)
+            except Exception:
+                pass
     if inner_pts:
         layer = f"{prefix}inner"
-        if layer not in [l.dxf.name for l in doc.layers]:
-            doc.layers.add(layer)
+        _ensure_layer(doc, layer)
         msp.add_lwpolyline(inner_pts, dxfattribs={"layer": layer})
     if encroachment_pts:
         layer = f"{prefix}encroachment"
-        if layer not in [l.dxf.name for l in doc.layers]:
-            doc.layers.add(layer)
+        _ensure_layer(doc, layer)
         msp.add_lwpolyline(encroachment_pts, dxfattribs={"layer": layer})
 
     if vehicle and positions:
-        num_corners = 4 * vehicle.num_segments() if segment_poses and segment_poses and len(segment_poses[0]) > 1 else 4
-        corner_traces = [[] for _ in range(num_corners)]
-        for i in range(len(positions)):
-            segs = _body_outline_world_at_step(vehicle, positions, segment_poses, i)
-            flat = [p for seg in segs for p in seg]
-            for j, pt in enumerate(flat[:num_corners]):
-                if j < num_corners:
-                    corner_traces[j].append(pt)
-        layer_traces = f"{prefix}corner_traces"
-        if layer_traces not in [l.dxf.name for l in doc.layers]:
-            doc.layers.add(layer_traces)
-        for trace in corner_traces:
-            if len(trace) > 1:
-                msp.add_lwpolyline(trace, dxfattribs={"layer": layer_traces})
+        from .vehicle_draw import vehicle_primitives_at
 
-        block_name = f"{prefix.rstrip('_')}VEHICLE"
-        if block_name not in doc.blocks:
-            blk = doc.blocks.new(block_name)
-            for seg_pts in _vehicle_outline_local(vehicle):
-                if len(seg_pts) >= 2:
-                    closed = list(seg_pts) + [seg_pts[0]]
-                    blk.add_lwpolyline(closed)
-        layer_vehicle = f"{prefix}vehicle_positions"
-        if layer_vehicle not in [l.dxf.name for l in doc.layers]:
-            doc.layers.add(layer_vehicle)
-        x0, y0, h0 = positions[0][0], positions[0][1], positions[0][2]
-        msp.add_blockref(block_name, (x0, y0), dxfattribs={"layer": layer_vehicle, "rotation": math.degrees(h0)})
-        if len(positions) > 1:
-            x1, y1, h1 = positions[-1][0], positions[-1][1], positions[-1][2]
-            msp.add_blockref(block_name, (x1, y1), dxfattribs={"layer": layer_vehicle, "rotation": math.degrees(h1)})
+        if snapshots is None:
+            snapshots = collect_vehicle_snapshots(positions, None)
+        body_colors = {"START": 3, "END": 5}
+        n_written = 0
+        for si, (idx, label) in enumerate(snapshots):
+            if idx < 0 or idx >= len(positions):
+                continue
+            x, y, h = positions[idx]
+            row = (
+                segment_poses[idx]
+                if segment_poses is not None and idx < len(segment_poses)
+                else None
+            )
+            steer = (
+                float(steer_angles[idx])
+                if steer_angles is not None and idx < len(steer_angles)
+                else 0.0
+            )
+            prims = vehicle_primitives_at(
+                vehicle,
+                x,
+                y,
+                h,
+                segment_poses_row=row,
+                primary_steer_deg=steer,
+                path_xy=path_xy,
+            )
+            key = label.upper()
+            color = 6
+            for prefix_key, col in body_colors.items():
+                if key.startswith(prefix_key):
+                    color = col
+                    break
+            write_vehicle_snapshot(doc, prefix, label, si, prims, color)
+            n_written += 1
+        logger.info(
+            "Written %d grouped vehicle snapshot(s) on layer %svehicle_positions",
+            n_written,
+            prefix,
+        )
     logger.info("Written swept layers with prefix %s", prefix)
+
+
+def convert_dxf_to_dwg(dxf_path: str | Path) -> Path | None:
+    """Best-effort DXF→DWG via ODA File Converter. Returns DWG path or None."""
+    dxf_path = Path(dxf_path)
+    if not dxf_path.is_file():
+        return None
+    converter = os.environ.get("ODA_FILE_CONVERTER")
+    candidates = [
+        converter,
+        shutil.which("ODAFileConverter"),
+        "/home/cameron/Apps/ODAFileConverter.AppImage",
+        "/usr/bin/ODAFileConverter",
+    ]
+    exe = next((c for c in candidates if c and Path(c).exists()), None)
+    if not exe:
+        logger.info("ODA File Converter not found; skipping DWG export")
+        return None
+    out_dir = dxf_path.parent
+    # ODAFileConverter in_dir out_dir version type recurse audit
+    cmd = [
+        str(exe),
+        str(out_dir),
+        str(out_dir),
+        "ACAD2018",
+        "DWG",
+        "0",
+        "1",
+        dxf_path.name,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("DWG conversion failed to start: %s", exc)
+        return None
+    dwg = dxf_path.with_suffix(".dwg")
+    if dwg.is_file() and dwg.stat().st_mtime >= dxf_path.stat().st_mtime - 1:
+        logger.info("Saved DWG: %s", dwg)
+        return dwg
+    logger.warning(
+        "DWG conversion produced no file (exit %s): %s %s",
+        proc.returncode,
+        proc.stdout[-400:] if proc.stdout else "",
+        proc.stderr[-400:] if proc.stderr else "",
+    )
+    return None
 
 
 def write_vertical_profile_dxf(

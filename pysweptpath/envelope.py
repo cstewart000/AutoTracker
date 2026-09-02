@@ -76,4 +76,22 @@ def swept_envelope_polygon(
                 polys.append(Polygon(pts))
     if not polys:
         return None
-    return unary_union(polys)
+    merged = unary_union(polys)
+    return smooth_envelope(merged)
+
+
+def smooth_envelope(env, close_gap_m: float = 0.25):
+    """Fill stamp-scallops and round the outer/inner edges of a swept union."""
+    if env is None or getattr(env, "is_empty", True):
+        return env
+    try:
+        # Morphological close: swallow the triangular teeth between steps,
+        # then restore overall width. Round joins keep the turn smooth.
+        closed = env.buffer(close_gap_m, join_style="round", quad_segs=12)
+        rounded = closed.buffer(-close_gap_m, join_style="round", quad_segs=12)
+        if rounded.is_empty:
+            return env
+        return rounded.simplify(0.04, preserve_topology=True)
+    except Exception as e:
+        logger.debug("Envelope smooth failed: %s", e)
+        return env
