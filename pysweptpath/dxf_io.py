@@ -14,12 +14,85 @@ from .alignment import AlignmentCurve, SteeringAlignment, _angle_sweep
 
 logger = logging.getLogger(__name__)
 
+PATH_RUNOUT_M = 64.0  # straight tangent extension at each end of steering paths
+
 try:
     import ezdxf
     from ezdxf.document import Drawing
 except ImportError:
     ezdxf = None
     Drawing = None
+
+
+def _polyline_tangent_at_start(verts: list[tuple[float, float, float]]) -> tuple[float, float]:
+    """Unit tangent along the path at the first vertex."""
+    p0 = (verts[0][0], verts[0][1])
+    p1 = (verts[1][0], verts[1][1])
+    b = verts[0][2]
+    if abs(b) < 1e-10:
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        l = math.hypot(dx, dy)
+        return (dx / l, dy / l) if l > 1e-12 else (1.0, 0.0)
+    (_cx, _cy), sa, _sweep, _r = bulge_arc_geometry(p0, p1, b)
+    tx = -math.sin(sa) if b > 0 else math.sin(sa)
+    ty = math.cos(sa) if b > 0 else -math.cos(sa)
+    return (tx, ty)
+
+
+def _polyline_tangent_at_end(verts: list[tuple[float, float, float]]) -> tuple[float, float]:
+    """Unit tangent along the path at the last vertex."""
+    p0 = (verts[-2][0], verts[-2][1])
+    p1 = (verts[-1][0], verts[-1][1])
+    b = verts[-2][2]
+    if abs(b) < 1e-10:
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        l = math.hypot(dx, dy)
+        return (dx / l, dy / l) if l > 1e-12 else (1.0, 0.0)
+    (_cx, _cy), sa, sweep, _r = bulge_arc_geometry(p0, p1, b)
+    ea = sa + sweep
+    tx = -math.sin(ea) if b > 0 else math.sin(ea)
+    ty = math.cos(ea) if b > 0 else -math.cos(ea)
+    return (tx, ty)
+
+
+def extend_polyline_xyb(
+    verts: list[tuple[float, float, float]],
+    extension_m: float = PATH_RUNOUT_M,
+) -> list[tuple[float, float, float]]:
+    """Prepend/append straight tangent legs to a bulge polyline."""
+    if extension_m <= 0 or len(verts) < 2:
+        return verts
+    t0 = _polyline_tangent_at_start(verts)
+    t1 = _polyline_tangent_at_end(verts)
+    p0 = (verts[0][0], verts[0][1])
+    pn = (verts[-1][0], verts[-1][1])
+    start = (p0[0] - t0[0] * extension_m, p0[1] - t0[1] * extension_m, 0.0)
+    end = (pn[0] + t1[0] * extension_m, pn[1] + t1[1] * extension_m, 0.0)
+    return [start, *verts, end]
+
+
+def extend_steering_dxf(
+    path: str | Path,
+    extension_m: float = PATH_RUNOUT_M,
+    layer: str = "Steering_Centreline",
+) -> int:
+    """Extend steering polylines in a DXF file. Returns entities updated."""
+    if ezdxf is None:
+        raise RuntimeError("ezdxf is required")
+    path = Path(path)
+    doc = ezdxf.readfile(str(path))
+    n = 0
+    for e in doc.modelspace().query(f'LWPOLYLINE[layer=="{layer}"]'):
+        verts = [(float(p[0]), float(p[1]), float(p[2])) for p in e.get_points("xyb")]
+        if len(verts) < 2:
+            continue
+        ext = extend_polyline_xyb(verts, extension_m)
+        e.set_points(ext, format="xyb")
+        n += 1
+        logger.info("Extended %s by %.1f m each end (%d vertices)", path.name, extension_m, len(ext))
+    if n:
+        doc.saveas(str(path))
+    return n
 
 
 def bulge_arc_geometry(

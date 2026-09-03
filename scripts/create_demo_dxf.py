@@ -38,4 +38,10 @@ hatch.paths.add_polyline_path(carriageway_pts, is_closed=True)
 
 out = Path(__file__).resolve().parent.parent / "demo.dxf"
 doc.saveas(str(out))
-print(f"Created {out} (semi-circle R={R}m, carriageway boundary)")
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from pysweptpath.dxf_io import extend_steering_dxf
+
+extend_steering_dxf(out, 64.0)
+print(f"Created {out} (semi-circle R={R}m, carriageway boundary, +64 m runoff)")

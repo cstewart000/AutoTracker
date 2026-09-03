@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
+from typing import Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,32 @@ def _hat(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
 
 def heading(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.atan2(b[1] - a[1], b[0] - a[0])
+
+
+def extend_path_tangent(
+    points: Sequence[tuple[float, float]],
+    extension_m: float = 64.0,
+) -> list[tuple[float, float]]:
+    """Add straight runoff at both ends, tangent to the path."""
+    if extension_m <= 0 or len(points) < 2:
+        return list(points)
+    x0, y0 = points[0]
+    x1, y1 = points[1]
+    dx, dy = x0 - x1, y0 - y1
+    l0 = math.hypot(dx, dy)
+    if l0 < 1e-12:
+        return list(points)
+    sx = x0 + dx / l0 * extension_m
+    sy = y0 + dy / l0 * extension_m
+    xn, yn = points[-1]
+    xb, yb = points[-2]
+    dx2, dy2 = xn - xb, yn - yb
+    l1 = math.hypot(dx2, dy2)
+    if l1 < 1e-12:
+        return list(points)
+    ex = xn + dx2 / l1 * extension_m
+    ey = yn + dy2 / l1 * extension_m
+    return [(sx, sy), *list(points), (ex, ey)]
 
 
 def deflection_rad(

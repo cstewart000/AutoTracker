@@ -1,0 +1,35 @@
+---
+description: Commit, push to GitHub, and deploy to Railway after completing work
+alwaysApply: true
+---
+
+# Commit and deploy
+
+When you finish a task that changes the repo (code, tests, vehicles, demo DXFs, or config), **commit and push without waiting to be asked**.
+
+## Git
+
+1. `git status` and `git diff` — confirm what will ship.
+2. Stage relevant files only (no secrets).
+3. Commit with a short message focused on **why**.
+4. `git push origin HEAD`
+
+Do not amend or force-push unless the user explicitly asks.
+
+## Railway
+
+After pushing, deploy production so the live app matches `main`:
+
+```bash
+railway up --service AutoTracker --environment production --detach -m "<same theme as commit>"
+```
+
+Poll until deployment status is `SUCCESS`, then hit `/api/health` on  
+https://autotracker-production-4e68.up.railway.app
+
+If `railway up` is not available, note that GitHub auto-deploy may apply instead.
+
+## When to skip
+
+- User said not to commit, or the change is an explicit WIP they are still editing.
+- Only exploratory/read-only work with no file changes.

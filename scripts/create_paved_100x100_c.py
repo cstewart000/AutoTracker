@@ -152,7 +152,12 @@ def write_dxf(path: Path) -> None:
 
 
 if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, str(ROOT))
     write_dxf(OUT)
+    from pysweptpath.dxf_io import extend_steering_dxf
+
+    extend_steering_dxf(OUT, 64.0)
     print(
-        f"Created {OUT} (100×100 m pad, C-path inset {INSET} m, four R{RADIUS:.0f} corners)"
+        f"Created {OUT} (100×100 m pad, C-path inset {INSET} m, four R{RADIUS:.0f} corners, +64 m runoff)"
     )

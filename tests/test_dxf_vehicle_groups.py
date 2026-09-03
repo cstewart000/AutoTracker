@@ -7,6 +7,33 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def test_extend_polyline_xyb_straight_and_arc():
+    import math
+
+    from pysweptpath.dxf_io import extend_polyline_xyb
+
+    straight = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)]
+    ext = extend_polyline_xyb(straight, 5.0)
+    assert len(ext) == 4
+    assert ext[0][0] == pytest.approx(-5.0, abs=1e-6)
+    assert ext[-1][0] == pytest.approx(15.0, abs=1e-6)
+    bulge = math.tan(math.pi / 8)
+    arc = [(0.0, 0.0, bulge), (10.0, 0.0, 0.0)]
+    ext_a = extend_polyline_xyb(arc, 4.0)
+    assert len(ext_a) == 4
+    d0 = math.hypot(ext_a[0][0] - 0.0, ext_a[0][1] - 0.0)
+    assert d0 == pytest.approx(4.0, abs=0.05)
+
+
+def test_extend_path_tangent():
+    from pysweptpath.alignment import extend_path_tangent
+
+    pts = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+    out = extend_path_tangent(pts, 3.0)
+    assert out[0] == pytest.approx((-3.0, 0.0))
+    assert out[-1] == pytest.approx((10.0, 13.0))
+
+
 def test_bulge_flatten_and_midpoint():
     import math
 
@@ -106,14 +133,15 @@ def test_paved_100x100_c_path_has_four_r15_corners():
             bulge = float(val)
     if pending is not None:
         verts.append((pending[0], pending[1], bulge))
-    assert len(verts) == 8
-    xs = [v[0] for v in verts]
-    ys = [v[1] for v in verts]
+    assert len(verts) == 10
+    core = verts[1:-1]
+    xs = [v[0] for v in core]
+    ys = [v[1] for v in core]
     assert min(xs) == pytest.approx(15.0, abs=0.05)
     assert max(xs) == pytest.approx(85.0, abs=0.05)
     assert min(ys) == pytest.approx(15.0, abs=0.05)
     assert max(ys) == pytest.approx(85.0, abs=0.05)
-    arcs = [(verts[k], verts[k + 1]) for k in range(len(verts) - 1) if abs(verts[k][2]) > 1e-6]
+    arcs = [(core[k], core[k + 1]) for k in range(len(core) - 1) if abs(core[k][2]) > 1e-6]
     assert len(arcs) == 4
     for (x1, y1, b), (x2, y2, _b2) in arcs:
         chord = math.hypot(x2 - x1, y2 - y1)
@@ -121,9 +149,14 @@ def test_paved_100x100_c_path_has_four_r15_corners():
         assert radius == pytest.approx(15.0, abs=0.05)
         sweep = 4.0 * math.atan(b)
         assert abs(math.degrees(sweep)) == pytest.approx(90.0, abs=1.0)
+    assert core[0][0] == pytest.approx(85.0, abs=0.05)
+    assert core[-1][0] == pytest.approx(85.0, abs=0.05)
+    assert abs(core[0][1] - core[-1][1]) > 20.0
+    # 64 m tangent runoff each end along the east leg
     assert verts[0][0] == pytest.approx(85.0, abs=0.05)
     assert verts[-1][0] == pytest.approx(85.0, abs=0.05)
-    assert abs(verts[0][1] - verts[-1][1]) > 20.0
+    assert verts[0][1] < core[0][1]
+    assert verts[-1][1] > core[-1][1]
 
 
 def test_write_vehicle_groups_and_full_outline(tmp_path):
