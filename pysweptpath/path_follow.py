@@ -190,6 +190,106 @@ def _path_groups_on_segment(vehicle, seg: int):
     }
 
 
+def _path_group_centres(
+    vehicle,
+    seg: int,
+    hitch_x: float,
+    hitch_y: float,
+    heading: float,
+    origin_m: float,
+    path: Sequence[tuple[float, float]],
+    start_idx: int,
+) -> list[tuple[float, float, float, float]]:
+    """(centre_long, wx, wy, mean_steer_deg) per path group, front to rear."""
+    groups = _path_groups_on_segment(vehicle, seg)
+    if not groups:
+        return []
+    c, s = math.cos(heading), math.sin(heading)
+    out: list[tuple[float, float, float, float]] = []
+    for axles in groups.values():
+        longs: list[float] = []
+        steers: list[float] = []
+        for a in axles:
+            lx = a.longitudinal_pos - origin_m
+            wx = hitch_x + lx * c
+            wy = hitch_y + lx * s
+            maxd = float(a.max_steer_angle_deg if a.max_steer_angle_deg is not None else 35.0)
+            steers.append(
+                steer_toward_path(
+                    path, wx, wy, heading, lookahead_m=4.0, max_deg=maxd, start_idx=start_idx
+                )
+            )
+            longs.append(a.longitudinal_pos)
+        cl = sum(longs) / len(longs)
+        lx_c = cl - origin_m
+        out.append((cl, hitch_x + lx_c * c, hitch_y + lx_c * s, sum(steers) / len(steers)))
+    out.sort(key=lambda t: t[0], reverse=True)
+    return out
+
+
+def _heading_at_path_point(
+    x: float,
+    y: float,
+    h_fallback: float,
+    path: Sequence[tuple[float, float]],
+    start_idx: int,
+    *,
+    far_m: float = 18.0,
+    lat_m: float = 5.0,
+) -> float:
+    """Path tangent with modest lateral pull — the pin need not sit on the line."""
+    i = _nearest_idx(path, x, y, start_idx, window=None)
+    ph = _path_heading(path, i)
+    lat = _lateral_error(path, x, y, i)
+    px, py = path[i]
+    if math.hypot(x - px, y - py) > far_m:
+        return h_fallback
+    return _wrap_pi(ph - math.atan2(lat, lat_m))
+
+
+def _self_propelled_trailer_heading(
+    h_prev: float,
+    vehicle,
+    seg: int,
+    hitch_x: float,
+    hitch_y: float,
+    origin_m: float,
+    path: Sequence[tuple[float, float]],
+    start_idx: int,
+    *,
+    max_dpsi_deg: float = 5.0,
+) -> float:
+    """Rate-limited yaw from front and rear path-group centres toward the line."""
+    centres = _path_group_centres(
+        vehicle, seg, hitch_x, hitch_y, h_prev, origin_m, path, start_idx
+    )
+    if not centres:
+        return h_prev
+    if len(centres) == 1:
+        _cl, wx, wy, _st = centres[0]
+        h_des = _heading_at_path_point(wx, wy, h_prev, path, start_idx, far_m=12.0, lat_m=4.0)
+    else:
+        _fl, fx, fy, sf = centres[0]
+        _rl, rx, ry, sr = centres[-1]
+        hf = _heading_at_path_point(fx, fy, h_prev, path, start_idx, far_m=12.0, lat_m=4.0)
+        hr = _heading_at_path_point(rx, ry, h_prev, path, start_idx, far_m=12.0, lat_m=4.0)
+        # Rear group tracks the path; blend front to kill skew across the deck.
+        h_des = _wrap_pi(hr + 0.35 * _wrap_pi(hf - hr))
+        parallel_err = _wrap_pi(hf - hr)
+        if abs(parallel_err) > math.radians(2.5):
+            h_des = _wrap_pi(h_des + 0.45 * parallel_err)
+        diff = sr - sf
+        if abs(diff) > 1.5:
+            h_des = _wrap_pi(h_des + math.radians(0.10 * diff))
+    dh = _wrap_pi(h_des - h_prev)
+    max_dh = math.radians(max_dpsi_deg)
+    if dh > max_dh:
+        dh = max_dh
+    elif dh < -max_dh:
+        dh = -max_dh
+    return _wrap_pi(h_prev + dh)
+
+
 def _rear_path_steer_rad(
     vehicle,
     seg: int,
@@ -463,43 +563,18 @@ def _turntable_body_heading(
     *,
     max_dpsi_deg: float = 5.0,
 ) -> float:
-    """Heading for a centre-pin trailer: follow the path, do not yaw from pin slip.
-
-    The beam pin only translates the deck. Axles stay in the body frame and
-    steer toward the line. Hitch-at-front rolling would whip the tail, so it
-    is not used here.
-    """
-    if not path:
-        return h_prev
-
-    def _desired(x: float, y: float) -> float:
-        i = _nearest_idx(path, x, y, start_idx, window=None)
-        ph = _path_heading(path, i)
-        lat = _lateral_error(path, x, y, i)
-        px, py = path[i]
-        if math.hypot(x - px, y - py) > 12.0:
-            return h_prev
-        return _wrap_pi(ph - math.atan2(lat, 4.0))
-
-    h_des = _desired(pin_x, pin_y)
-    tail_long = _segment_tail_long(vehicle, seg) if vehicle is not None else None
-    if tail_long is not None:
-        off = tail_long - origin_m
-        tx = pin_x + off * math.cos(h_prev)
-        ty = pin_y + off * math.sin(h_prev)
-        h_tail = _desired(tx, ty)
-        h_des = _wrap_pi(
-            h_prev
-            + 0.5 * _wrap_pi(h_des - h_prev)
-            + 0.5 * _wrap_pi(h_tail - h_prev)
-        )
-    dh = _wrap_pi(h_des - h_prev)
-    max_dh = math.radians(max_dpsi_deg)
-    if dh > max_dh:
-        dh = max_dh
-    elif dh < -max_dh:
-        dh = -max_dh
-    return _wrap_pi(h_prev + dh)
+    """Centre-pin SP trailer: yaw from front/rear axle groups, not pin-on-path."""
+    return _self_propelled_trailer_heading(
+        h_prev,
+        vehicle,
+        seg,
+        pin_x,
+        pin_y,
+        origin_m,
+        path,
+        start_idx,
+        max_dpsi_deg=7.0,
+    )
 
 
 def _advance_segments(
@@ -616,6 +691,22 @@ def _advance_segments(
                             delta_rad,
                         )
                     )
+                centres = _path_group_centres(
+                    vehicle, k, art_x, art_y, h_prev, hitch, path_xy, idx
+                )
+                if len(centres) >= 2:
+                    _fl, fx, fy, sf = centres[0]
+                    _rl, rx, ry, sr = centres[-1]
+                    hf = _heading_at_path_point(fx, fy, h_prev, path_xy, idx, far_m=12.0, lat_m=4.0)
+                    hr = _heading_at_path_point(rx, ry, h_prev, path_xy, idx, far_m=12.0, lat_m=4.0)
+                    h_des = _wrap_pi(hr + 0.35 * _wrap_pi(hf - hr))
+                    dh = _wrap_pi(h_des - h_k)
+                    max_dh = math.radians(2.5)
+                    if dh > max_dh:
+                        dh = max_dh
+                    elif dh < -max_dh:
+                        dh = -max_dh
+                    h_k = _wrap_pi(h_k + 0.3 * dh)
             art_angle = _wrap_pi(h_k - h_cur)
             art_angle = max(-math.pi / 2.0, min(math.pi / 2.0, art_angle))
             h_k = _wrap_pi(h_cur + art_angle)

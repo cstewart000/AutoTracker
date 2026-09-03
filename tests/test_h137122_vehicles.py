@@ -448,6 +448,62 @@ def test_web_animation_includes_rear_path_steer():
     assert peak > 8.0
 
 
+def test_sp_trailers_align_on_straight_exit():
+    """After a turn, both SP trailers straighten toward the path on the exit leg."""
+    import math
+
+    from pysweptpath.path_follow import _lateral_error, _nearest_idx, _path_heading, follow_path
+    from pysweptpath.vehicle import load_vehicle
+
+    def _wrap(a):
+        return (a + math.pi) % (2 * math.pi) - math.pi
+
+    v = load_vehicle(VEH / "h137122_type1_10x8_beamset.xml")
+    path = [(5.0, y) for y in [5.0, 8.0, 12.0, 15.0]]
+    path += [(x, 15.0) for x in [10.0, 20.0, 30.0, 40.0, 50.0, 55.0]]
+    path += [(55.0, y) for y in [12.0, 8.0, 5.0]]
+    _pos, _st, segs = follow_path(
+        path,
+        wheelbase_m=5.3,
+        step_m=0.4,
+        lookahead_m=4.0,
+        max_steer_deg=42.0,
+        vehicle=v,
+    )
+    assert segs
+    # Final straight leg only (vertical at x≈55).
+    tail = segs[-8:]
+    for seg_i in (2, 4):
+        herr = []
+        lat_front, lat_rear = [], []
+        groups = {}
+        for a in v.axles:
+            if v.get_segment_for_axle(a) != seg_i or a.steering_group_id not in (2, 3, 4, 5):
+                continue
+            gid = a.steering_group_id
+            groups.setdefault(gid, []).append(a)
+        gids = sorted(groups)
+        idx = 0
+        for row in tail:
+            x, y, h = row[seg_i]
+            idx = _nearest_idx(path, x, y, idx, window=None)
+            herr.append(abs(_wrap(h - _path_heading(path, idx))))
+            origin = v.get_origin_for_segment(seg_i)
+            c, s = math.cos(h), math.sin(h)
+            for gi, gid in enumerate(gids):
+                ax = groups[gid]
+                cl = sum(a.longitudinal_pos for a in ax) / len(ax)
+                wx = x + (cl - origin) * c
+                wy = y + (cl - origin) * s
+                lat = abs(_lateral_error(path, wx, wy, idx))
+                (lat_front if gi == 0 else lat_rear).append(lat)
+        print(f"seg{seg_i} exit heading err deg", math.degrees(max(herr)))
+        assert max(herr) < math.radians(12.0)
+        if lat_front and lat_rear:
+            assert sum(lat_front) / len(lat_front) < 8.0
+            assert sum(lat_rear) / len(lat_rear) < 8.0
+
+
 def test_turntable_trailer_stays_on_path_not_beam():
     """Centre-pin rear deck follows the path; beam slew does not whip the tail."""
     import math
