@@ -11,6 +11,8 @@ import logging
 import math
 from typing import Sequence
 
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 
@@ -62,13 +64,33 @@ def _nearest_idx(
     else:
         lo = max(0, start - window)
         hi = min(n, start + window)
-    best_i, best_d2 = start, float("inf")
-    for i in range(lo, hi):
-        dx, dy = path[i][0] - x, path[i][1] - y
-        d2 = dx * dx + dy * dy
-        if d2 < best_d2:
-            best_i, best_d2 = i, d2
-    return best_i
+    if hi - lo <= 32:
+        best_i, best_d2 = start, float("inf")
+        for i in range(lo, hi):
+            dx, dy = path[i][0] - x, path[i][1] - y
+            d2 = dx * dx + dy * dy
+            if d2 < best_d2:
+                best_i, best_d2 = i, d2
+        return best_i
+    arr = _path_array(path)[lo:hi]
+    d2 = (arr[:, 0] - x) ** 2 + (arr[:, 1] - y) ** 2
+    return lo + int(np.argmin(d2))
+
+
+_PATH_ARRAYS: dict[int, tuple[object, "np.ndarray"]] = {}
+
+
+def _path_array(path: Sequence[tuple[float, float]]) -> "np.ndarray":
+    """Cached (N, 2) float array for a path (keyed by identity; holds a ref)."""
+    key = id(path)
+    hit = _PATH_ARRAYS.get(key)
+    if hit is not None and hit[0] is path and len(hit[1]) == len(path):
+        return hit[1]
+    if len(_PATH_ARRAYS) > 16:
+        _PATH_ARRAYS.clear()
+    arr = np.asarray(path, dtype=float).reshape(-1, 2)
+    _PATH_ARRAYS[key] = (path, arr)
+    return arr
 
 
 def _unwrap_angle(angle_rad: float, prev_rad: float) -> float:
@@ -104,6 +126,27 @@ def _lateral_error(
 
 def _wrap_pi(a: float) -> float:
     return (a + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def _tractrix_heading(
+    h_prev: float, x0: float, y0: float, x1: float, y1: float, L: float
+) -> float:
+    """Heading of a towed rod of length ``L`` after its head moves (x0,y0)→(x1,y1).
+
+    The tail slides only along the rod (no lateral slip). For a straight chord
+    the solution is closed form: tan(φ/2) = tan(φ0/2)·exp(-c/L), where φ is the
+    rod angle relative to the chord. Exact for any step length.
+    """
+    c = math.hypot(x1 - x0, y1 - y0)
+    if c < 1e-12 or L <= 1e-9:
+        return h_prev
+    u = math.atan2(y1 - y0, x1 - x0)
+    phi0 = _wrap_pi(h_prev - u)
+    if abs(abs(phi0) - math.pi) < 1e-9:
+        return h_prev  # pushing straight back: unstable equilibrium
+    phi1 = 2.0 * math.atan(math.tan(0.5 * phi0) * math.exp(-c / L))
+    return _unwrap_angle(u + phi1, h_prev)
+
 
 
 def _path_heading(path: Sequence[tuple[float, float]], idx: int) -> float:
@@ -577,6 +620,18 @@ def _turntable_body_heading(
     )
 
 
+def _passive_axle_longs(vehicle, num_segments: int) -> list[float | None] | None:
+    """Effective axle station per segment for unsteered, unpowered trailers."""
+    if vehicle is None or not hasattr(vehicle, "effective_axle_long"):
+        return None
+    out: list[float | None] = [None] * num_segments
+    for k in range(1, num_segments):
+        if vehicle.segment_has_steering(k) or vehicle.is_self_propelled(k):
+            continue
+        out[k] = vehicle.effective_axle_long(k)
+    return out
+
+
 def _advance_segments(
     vehicle,
     xf: float,
@@ -590,8 +645,14 @@ def _advance_segments(
     segment_poses: list[list[tuple[float, float, float]]] | None,
     prev_art_x: list[float],
     prev_art_y: list[float],
+    passive_axle_long: Sequence[float | None] | None = None,
 ) -> tuple[list[tuple[float, float, float]], list[float], list[float]]:
-    """One articulated chain update. Does not mutate prev hitch lists."""
+    """One articulated chain update. Does not mutate prev hitch lists.
+
+    ``passive_axle_long[k]`` is the effective axle station of an unpowered,
+    unsteered segment k (axle-group centre). When given, that segment follows
+    its hitch as an exact discrete tractrix about the effective axle.
+    """
     row: list[tuple[float, float, float]] = [(xf, yf, yaw)]
     new_px = list(prev_art_x)
     new_py = list(prev_art_y)
@@ -653,6 +714,26 @@ def _advance_segments(
                 path_xy,
                 idx,
             )
+        elif (
+            jtype == "hinge"
+            and segment_poses
+            and art_idx < len(prev_art_x)
+            and passive_axle_long is not None
+            and k < len(passive_axle_long)
+            and passive_axle_long[k] is not None
+            and hitch - passive_axle_long[k] > 1e-3
+        ):
+            # Unsteered trailer: its axle-group centre slides only along the
+            # body axis, so it chases the hitch as a tractrix. Exact for the
+            # chord the hitch travelled this step; no heading-rate clamp.
+            h_prev = segment_poses[-1][k][2]
+            L_eff = hitch - passive_axle_long[k]
+            h_k = _tractrix_heading(
+                h_prev, prev_art_x[art_idx], prev_art_y[art_idx], art_x, art_y, L_eff
+            )
+            art_angle = _wrap_pi(h_k - h_cur)
+            art_angle = max(-math.pi / 2.0, min(math.pi / 2.0, art_angle))
+            h_k = _wrap_pi(h_cur + art_angle)
         elif segment_poses and art_idx < len(prev_art_x) and seg_len > 1e-6:
             h_prev = segment_poses[-1][k][2]
             dx = art_x - prev_art_x[art_idx]
@@ -737,11 +818,30 @@ def follow_path(
     pid_kd: float = 0.1,
     path_recovery_gain: float = 0.8,
     vehicle=None,
+    tracking: str = "pursuit",
+    report: dict | None = None,
 ) -> tuple[list[tuple[float, float, float]], list[float], list[list[tuple[float, float, float]]] | None]:
     """
     Return front-axle poses, steer degrees, and segment_poses (if articulated).
     segment_poses[t][k] = (x,y,heading) for segment k at step t; N+1 segments for N articulations.
+
+    ``tracking="exact"`` delegates to :func:`follow_path_exact` (AutoTURN-style:
+    the steering axle stays on the line). ``"pursuit"`` is the legacy
+    pure-pursuit driver, which cuts inside curves by roughly
+    lookahead²/(2R) and is kept for the self-propelled trailer tuning.
     """
+    if (tracking or "pursuit").strip().lower() == "exact":
+        return follow_path_exact(
+            path_xy,
+            wheelbase_m,
+            step_m,
+            max_steer_deg,
+            stop_lock_enabled=stop_lock_enabled,
+            rate_of_turn_deg_per_s=rate_of_turn_deg_per_s,
+            speed_m_per_s=speed_m_per_s,
+            vehicle=vehicle,
+            report=report,
+        )
     if len(path_xy) < 2:
         return [], [], None
     if wheelbase_m <= 1e-6:
@@ -786,6 +886,7 @@ def follow_path(
     # Previous articulation positions per segment (for stable heading computation)
     prev_art_x: list[float] = [0.0] * max(1, len(arts))
     prev_art_y: list[float] = [0.0] * max(1, len(arts))
+    passive_axle = _passive_axle_longs(vehicle, num_segments) if has_articulation else None
 
     # Rate limiting: max change per step (deg)
     if not stop_lock_enabled and speed_m_per_s > 1e-6:
@@ -880,6 +981,7 @@ def follow_path(
                 segment_poses,
                 prev_art_x,
                 prev_art_y,
+                passive_axle_long=passive_axle,
             )
             prev_row = segment_poses[-1] if segment_poses else None
             fac = _slowest_unit_factor(
@@ -908,6 +1010,7 @@ def follow_path(
                     segment_poses,
                     prev_art_x,
                     prev_art_y,
+                    passive_axle_long=passive_axle,
                 )
 
         poses_front.append((xf, yf, yaw))
@@ -931,3 +1034,251 @@ def follow_path(
         )
     return poses_front, steer_hist, segment_poses
 
+
+
+# ---------------------------------------------------------------------------
+# AutoTURN-style exact tracking
+# ---------------------------------------------------------------------------
+
+
+class _PathTrack:
+    """Arc-length parameterised polyline with a smoothly blended tangent."""
+
+    def __init__(self, path: Sequence[tuple[float, float]]):
+        pts: list[tuple[float, float]] = []
+        for p in path:
+            q = (float(p[0]), float(p[1]))
+            if not pts or math.hypot(q[0] - pts[-1][0], q[1] - pts[-1][1]) > 1e-9:
+                pts.append(q)
+        self.pts = pts
+        self.s = _cum_dist(pts)
+        self.total = self.s[-1] if self.s else 0.0
+        n = len(pts)
+        seg_h = [
+            math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0])
+            for i in range(n - 1)
+        ]
+        # Vertex tangents: bisector of adjacent chords (unwrapped), so the
+        # tangent varies continuously instead of stepping at every vertex.
+        vt: list[float] = []
+        for i in range(n):
+            if i == 0:
+                vt.append(seg_h[0])
+            elif i == n - 1:
+                vt.append(_unwrap_angle(seg_h[-1], vt[-1]))
+            else:
+                a = _unwrap_angle(seg_h[i - 1], vt[-1])
+                b = _unwrap_angle(seg_h[i], a)
+                vt.append(0.5 * (a + b))
+        self.vt = vt
+
+    def _locate(self, s: float) -> tuple[int, float]:
+        import bisect
+
+        s = min(max(s, 0.0), self.total)
+        i = bisect.bisect_right(self.s, s) - 1
+        i = min(max(i, 0), len(self.pts) - 2)
+        ds = self.s[i + 1] - self.s[i]
+        t = 0.0 if ds < 1e-12 else (s - self.s[i]) / ds
+        return i, t
+
+    def point(self, s: float) -> tuple[float, float]:
+        i, t = self._locate(s)
+        (x0, y0), (x1, y1) = self.pts[i], self.pts[i + 1]
+        return x0 + t * (x1 - x0), y0 + t * (y1 - y0)
+
+    def tangent(self, s: float) -> float:
+        i, t = self._locate(s)
+        a = self.vt[i]
+        b = _unwrap_angle(self.vt[i + 1], a)
+        return _wrap_pi(a + t * (b - a))
+
+    def project(self, x: float, y: float, s_hint: float, window_m: float = 30.0) -> tuple[float, float]:
+        """(arc length, signed lateral offset; + = left) of the nearest point."""
+        lo_s, hi_s = s_hint - window_m, s_hint + window_m
+        best = (float("inf"), s_hint, 0.0)
+        for i in range(len(self.pts) - 1):
+            if self.s[i + 1] < lo_s or self.s[i] > hi_s:
+                continue
+            (x0, y0), (x1, y1) = self.pts[i], self.pts[i + 1]
+            dx, dy = x1 - x0, y1 - y0
+            l2 = dx * dx + dy * dy
+            if l2 < 1e-18:
+                continue
+            t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / l2))
+            px, py = x0 + t * dx, y0 + t * dy
+            d2 = (x - px) ** 2 + (y - py) ** 2
+            if d2 < best[0]:
+                lat = (dx * (y - y0) - dy * (x - x0)) / math.sqrt(l2)
+                best = (d2, self.s[i] + t * math.sqrt(l2), lat)
+        return best[1], best[2]
+
+
+def _bicycle_arc(
+    xr: float, yr: float, yaw: float, wheelbase: float, steer_rad: float, ds: float
+) -> tuple[float, float, float]:
+    """Exact rear-axle arc for a constant steer over rear travel ``ds``."""
+    k = math.tan(steer_rad) / wheelbase
+    if abs(k) < 1e-9:
+        return xr + ds * math.cos(yaw), yr + ds * math.sin(yaw), yaw
+    yaw_n = yaw + k * ds
+    xr_n = xr + (math.sin(yaw_n) - math.sin(yaw)) / k
+    yr_n = yr - (math.cos(yaw_n) - math.cos(yaw)) / k
+    return xr_n, yr_n, yaw_n
+
+
+def follow_path_exact(
+    path_xy: Sequence[tuple[float, float]],
+    wheelbase_m: float,
+    step_m: float,
+    max_steer_deg: float,
+    *,
+    stop_lock_enabled: bool = True,
+    rate_of_turn_deg_per_s: float = 15.0,
+    speed_m_per_s: float = 1.39,
+    vehicle=None,
+    substep_m: float = 0.05,
+    recovery_gain: float = 1.0,
+    relock_tol_m: float = 0.005,
+    report: dict | None = None,
+) -> tuple[list[tuple[float, float, float]], list[float], list[list[tuple[float, float, float]]] | None]:
+    """Steering axle stays on the path; everything behind follows by tractrix.
+
+    This is the AutoTURN / Austroads template model: the front axle midpoint
+    traces the drawn path exactly, so the steer angle is whatever the
+    geometry demands. Where that exceeds full lock (or the steering rate
+    limit when ``stop_lock_enabled`` is False) the step is run on the
+    saturated bicycle model with a Stanley-style recovery law, and the
+    tracker relocks once the axle is back within ``relock_tol_m``.
+
+    ``report`` (optional dict) receives ``off_path_steps``, ``max_offtrack_m``
+    and ``first_lock_s`` (chainage where full lock was first needed).
+    """
+    trk = _PathTrack(path_xy)
+    if len(trk.pts) < 2 or trk.total <= 1e-9:
+        return [], [], None
+    if wheelbase_m <= 1e-6:
+        raise ValueError("wheelbase_m must be > 0")
+    max_steer = math.radians(max_steer_deg)
+    if not stop_lock_enabled and speed_m_per_s > 1e-6:
+        rate_per_m = math.radians(rate_of_turn_deg_per_s) / speed_m_per_s
+    else:
+        rate_per_m = float("inf")
+
+    arts: list[float] = []
+    if vehicle is not None and callable(getattr(vehicle, "_art_list", None)):
+        arts = list(vehicle._art_list() or [])
+    has_art = bool(arts)
+    num_segments = 0
+    passive_axle: list[float | None] | None = None
+    rear_most_long = -2.0
+    if has_art:
+        num_segments = max(len(arts) + 1, int(vehicle.num_segments()))
+        rear_most_long = min((a.longitudinal_pos for a in vehicle.axles), default=arts[-1] - 2.0)
+        passive_axle = _passive_axle_longs(vehicle, num_segments)
+
+    s_f = 0.0
+    xf, yf = trk.point(0.0)
+    yaw = trk.tangent(0.0)
+    xr, yr = xf - wheelbase_m * math.cos(yaw), yf - wheelbase_m * math.sin(yaw)
+    steer = 0.0
+    on_path = True
+
+    poses: list[tuple[float, float, float]] = []
+    steer_hist: list[float] = []
+    seg_poses: list[list[tuple[float, float, float]]] | None = [] if has_art else None
+    prev_ax: list[float] = [0.0] * max(1, len(arts))
+    prev_ay: list[float] = [0.0] * max(1, len(arts))
+    off_steps = 0
+    max_off = 0.0
+    first_lock_s: float | None = None
+    nsub = max(1, int(math.ceil(step_m / max(substep_m, 1e-3))))
+    h = step_m / nsub
+    max_steps = int(trk.total / max(step_m, 1e-6) * 4) + 10
+
+    def record() -> None:
+        nonlocal prev_ax, prev_ay
+        poses.append((xf, yf, yaw))
+        steer_hist.append(math.degrees(steer))
+        if seg_poses is not None:
+            row, npx, npy = _advance_segments(
+                vehicle, xf, yf, yaw, arts, num_segments, rear_most_long,
+                trk.pts, 0, seg_poses if seg_poses else None, prev_ax, prev_ay,
+                passive_axle_long=passive_axle,
+            )
+            seg_poses.append(row)
+            prev_ax, prev_ay = npx, npy
+
+    record()
+    for _ in range(max_steps):
+        if on_path and s_f >= trk.total - 1e-9:
+            break
+        off_this_step = False
+        for _sub in range(nsub):
+            if on_path:
+                s_n = min(trk.total, s_f + h)
+                if s_n <= s_f + 1e-12:
+                    break
+                fx, fy = trk.point(s_n)
+                yaw_n = _tractrix_heading(yaw, xf, yf, fx, fy, wheelbase_m)
+                rx = fx - wheelbase_m * math.cos(yaw_n)
+                ry = fy - wheelbase_m * math.sin(yaw_n)
+                st_n = _wrap_pi(trk.tangent(s_n) - yaw_n)
+                rate_ok = abs(st_n - steer) <= rate_per_m * h * 1.0001 + 1e-9
+                if abs(st_n) <= max_steer + 1e-9 and rate_ok:
+                    s_f, xf, yf, xr, yr, yaw, steer = s_n, fx, fy, rx, ry, yaw_n, st_n
+                    continue
+                on_path = False
+                if first_lock_s is None:
+                    first_lock_s = s_f
+            # Saturated / recovering: kinematic bicycle with Stanley steering.
+            s_p, lat = trk.project(xf, yf, s_f)
+            head_err = _wrap_pi(trk.tangent(s_p) - yaw)
+            cmd = head_err - math.atan(recovery_gain * lat)
+            cmd = max(-max_steer, min(max_steer, cmd))
+            if rate_per_m != float("inf"):
+                lim = rate_per_m * h
+                cmd = steer + max(-lim, min(lim, cmd - steer))
+            steer = cmd
+            # Front travel h ⇒ rear travel h·cos(δ).
+            xr, yr, yaw = _bicycle_arc(xr, yr, yaw, wheelbase_m, steer, h * math.cos(steer))
+            xf, yf = xr + wheelbase_m * math.cos(yaw), yr + wheelbase_m * math.sin(yaw)
+            s_f, lat = trk.project(xf, yf, s_p)
+            max_off = max(max_off, abs(lat))
+            off_this_step = True
+            if abs(lat) <= relock_tol_m and s_f < trk.total - h:
+                # Relock only if exact tracking is achievable from here;
+                # otherwise a saturated axle would creep back by snapping.
+                sx, sy = trk.point(s_f)
+                yaw_s = _tractrix_heading(yaw, xf, yf, sx, sy, wheelbase_m)
+                fx, fy = trk.point(s_f + h)
+                yaw_t = _tractrix_heading(yaw_s, sx, sy, fx, fy, wheelbase_m)
+                st_t = _wrap_pi(trk.tangent(s_f + h) - yaw_t)
+                if (
+                    abs(st_t) <= max_steer - 1e-6
+                    and abs(st_t - steer) <= rate_per_m * h
+                ):
+                    xf, yf, yaw = sx, sy, yaw_s
+                    xr = xf - wheelbase_m * math.cos(yaw)
+                    yr = yf - wheelbase_m * math.sin(yaw)
+                    on_path = True
+        if off_this_step:
+            off_steps += 1
+        record()
+        if not on_path and s_f >= trk.total - 0.5 * step_m:
+            break
+
+    if off_steps:
+        logger.warning(
+            "Steering axle left the path for %d/%d steps (max %.2f m) — "
+            "path is tighter than full lock %.1f°%s",
+            off_steps, len(poses), max_off, max_steer_deg,
+            "" if first_lock_s is None else f" from ch {first_lock_s:.1f} m",
+        )
+    if report is not None:
+        report.update(
+            off_path_steps=off_steps,
+            max_offtrack_m=max_off,
+            first_lock_s=first_lock_s,
+        )
+    return poses, steer_hist, seg_poses

@@ -10,6 +10,9 @@ from typing import Sequence
 logger = logging.getLogger(__name__)
 
 MIN_DEFLECTION_DEG = 8.0
+# Smaller PIs are still filleted (steering cannot change direction
+# instantly) but are not reported as design curves / snapshot locations.
+SMOOTH_DEFLECTION_DEG = 0.25
 MAX_DESIGNED_BULGE_SWEEP_DEG = 150.0
 MIN_DESIGNED_BULGE_SWEEP_DEG = 15.0
 
@@ -120,11 +123,16 @@ def preferred_turn_radius_m(
     max_steer_deg: float,
     default_m: float = 12.5,
 ) -> float:
-    """Radius used to fillet sharp alignment corners."""
+    """Radius used to fillet sharp alignment corners.
+
+    The steering path is traced by the front axle, whose tightest radius at
+    full lock is ``wheelbase / sin(lock)`` (``/ tan`` is the rear-axle radius,
+    which the front axle cannot follow).
+    """
     if min_turning_radius_m is not None and min_turning_radius_m > 0.5:
         return float(min_turning_radius_m)
     if wheelbase_m > 0.1 and max_steer_deg > 1.0:
-        return float(wheelbase_m / math.tan(math.radians(max_steer_deg)))
+        return float(wheelbase_m / math.sin(math.radians(max_steer_deg)))
     return default_m
 
 
@@ -134,6 +142,7 @@ def fillet_polyline(
     preferred_radius_m: float,
     max_seg_m: float = 0.10,
     min_deflection_deg: float = MIN_DEFLECTION_DEG,
+    smooth_deflection_deg: float = SMOOTH_DEFLECTION_DEG,
 ) -> SteeringAlignment:
     """Replace sharp PIs with circular fillets. Returns densified path + curves."""
     aln = SteeringAlignment()
@@ -148,10 +157,13 @@ def fillet_polyline(
     n = len(verts)
     fillets: list[_Fillet | None] = [None] * n
     min_defl = math.radians(min_deflection_deg)
+    smooth_defl = math.radians(min(smooth_deflection_deg, min_deflection_deg))
+    minor = [False] * n
     for i in range(1, n - 1):
         delta = deflection_rad(verts[i - 1], verts[i], verts[i + 1])
-        if abs(delta) < min_defl:
+        if abs(delta) < smooth_defl:
             continue
+        minor[i] = abs(delta) < min_defl
         r = max(0.5, float(preferred_radius_m))
         t = r * math.tan(abs(delta) / 2.0)
         fillets[i] = _Fillet(delta=delta, radius=r, tangent=t)
@@ -207,17 +219,18 @@ def fillet_polyline(
             sweep = nxt.delta
         mid_a = sa + 0.5 * sweep
         midpoint = (cx + nxt.radius * math.cos(mid_a), cy + nxt.radius * math.sin(mid_a))
-        curves.append(
-            AlignmentCurve(
-                start=pc,
-                end=pt,
-                midpoint=midpoint,
-                center=(cx, cy),
-                radius=nxt.radius,
-                included_angle_deg=math.degrees(sweep),
-                index=len(curves) + 1,
+        if not minor[i + 1]:
+            curves.append(
+                AlignmentCurve(
+                    start=pc,
+                    end=pt,
+                    midpoint=midpoint,
+                    center=(cx, cy),
+                    radius=nxt.radius,
+                    included_angle_deg=math.degrees(sweep),
+                    index=len(curves) + 1,
+                )
             )
-        )
         if _dist(pts[-1], pc) > 1e-6:
             pts.append(pc)
         arc_len = abs(sweep) * max(nxt.radius, 1e-9)

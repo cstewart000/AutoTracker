@@ -413,6 +413,18 @@ def _add_closed_poly(layout, pts, layer: str, color: int | None = None):
     return layout.add_lwpolyline(pts, close=True, dxfattribs=attribs)
 
 
+def _as_xyb_closed(pts: list) -> list[tuple[float, float, float]]:
+    """Closed envelope ring as AutoCAD (x, y, bulge) vertices."""
+    if not pts:
+        return []
+    first = pts[0]
+    if len(first) >= 3:
+        return [(float(p[0]), float(p[1]), float(p[2])) for p in pts]
+    from .envelope import arc_fit_closed_ring
+
+    return arc_fit_closed_ring(pts)
+
+
 def _safe_group_name(name: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in name)
     return (cleaned or "VEH")[:31]
@@ -579,6 +591,7 @@ def write_swept_layers(
     snapshots: Sequence[tuple[int, str]] | None = None,
     curves: Sequence[AlignmentCurve] | None = None,
     path_xy: Sequence[tuple[float, float]] | None = None,
+    wheel_paths: Sequence[tuple[str, Sequence[tuple[float, float]]]] | None = None,
 ) -> None:
     """Write swept outer/inner, traces, true-arc turns, and vehicle GROUPs."""
     if ezdxf is None or doc is None:
@@ -610,16 +623,38 @@ def write_swept_layers(
     if outer_pts:
         layer = f"{prefix}outer"
         _ensure_layer(doc, layer, color=1)
-        msp.add_lwpolyline(outer_pts, close=True, dxfattribs={"layer": layer, "color": 1})
-        if len(outer_pts) >= 3:
+        outer_xyb = _as_xyb_closed(outer_pts)
+        n_arc = sum(1 for _x, _y, b in outer_xyb if abs(b) > 1e-6)
+        logger.info(
+            "Swept outer: %d source pts -> %d bulge verts (%d arcs)",
+            len(outer_pts),
+            len(outer_xyb),
+            n_arc,
+        )
+        msp.add_lwpolyline(
+            outer_xyb,
+            format="xyb",
+            close=True,
+            dxfattribs={"layer": layer, "color": 1},
+        )
+        if len(outer_xyb) >= 3:
             try:
                 hatch = msp.add_hatch(color=2)
                 hatch.dxf.layer = layer
                 hatch.set_solid_fill()
                 hatch.dxf.color = 2
-                hatch.paths.add_polyline_path(outer_pts, is_closed=True)
+                hatch.paths.add_polyline_path(outer_xyb, is_closed=True)
             except Exception:
                 pass
+    if wheel_paths:
+        layer = f"{prefix}wheel_paths"
+        _ensure_layer(doc, layer, color=3)
+        for _label, pts in wheel_paths:
+            if len(pts) >= 2:
+                msp.add_lwpolyline(
+                    [(float(x), float(y)) for x, y in pts],
+                    dxfattribs={"layer": layer},
+                )
     if inner_pts:
         layer = f"{prefix}inner"
         _ensure_layer(doc, layer)

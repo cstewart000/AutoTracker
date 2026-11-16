@@ -354,6 +354,59 @@ class Vehicle:
         """Return the body segment that should be used for a given axle."""
         return self.get_body_for_segment(self.get_segment_for_axle(axle))
 
+    def effective_axle_long(self, seg: int, group_gap_m: float = 2.5) -> float | None:
+        """Longitudinal station of the effective (non-steered) rear axle on ``seg``.
+
+        Closely spaced axles (tandem / tri-axle, gaps <= ``group_gap_m``) roll
+        about the centre of the group, which is the effective wheelbase used by
+        Austroads AP-G34 templates and AutoTURN. Returns the centre of the
+        rearmost such group, or None when the segment has no fixed axles.
+        """
+        longs = sorted(
+            (
+                a.longitudinal_pos
+                for a in self.axles
+                if not a.is_steering and self.get_segment_for_axle(a) == seg
+            ),
+            reverse=True,
+        )
+        if not longs:
+            return None
+        group = [longs[-1]]
+        for p in reversed(longs[:-1]):
+            if p - group[-1] <= group_gap_m + 1e-9:
+                group.append(p)
+            else:
+                break
+        return sum(group) / len(group)
+
+    def design_wheelbase_m(self) -> float:
+        """Effective wheelbase of the lead unit: steer axle → fixed-axle group centre."""
+        steer = self.steering_axle
+        front = steer.longitudinal_pos if steer is not None else 0.0
+        seg0 = self.get_segment_for_axle(steer) if steer is not None else 0
+        eff = self.effective_axle_long(seg0)
+        if eff is not None:
+            return max(0.1, front - eff)
+        arts = self._art_list()
+        if arts:
+            return max(0.1, front - arts[0])
+        rear = min((a.longitudinal_pos for a in self.axles), default=front - 4.0)
+        return max(0.1, front - rear)
+
+    def min_lock_steer_deg(self, fallback: float = 42.0) -> float:
+        degs = [
+            a.max_steer_angle_deg
+            for a in self.axles
+            if a.is_steering and a.max_steer_angle_deg is not None
+        ]
+        return min(degs) if degs else fallback
+
+    def segment_has_steering(self, seg: int) -> bool:
+        return any(
+            a.is_steering and self.get_segment_for_axle(a) == seg for a in self.axles
+        )
+
     def is_self_propelled(self, seg: int) -> bool:
         """True if this segment can drive itself (crab / swing off a towed chord)."""
         try:

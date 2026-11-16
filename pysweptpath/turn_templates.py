@@ -151,15 +151,8 @@ def fitting_turn_radii(
 
 
 def _wheelbase_m(vehicle: Vehicle) -> float:
-    arts = getattr(vehicle, "articulation_positions_m", None) or (
-        [vehicle.articulation_longitudinal_m]
-        if getattr(vehicle, "articulation_longitudinal_m", None) is not None
-        else []
-    )
-    if arts:
-        return max(0.1, 0.0 - arts[0])
-    rear_pos = min((a.longitudinal_pos for a in vehicle.axles), default=-4.0)
-    return max(0.1, 0.0 - rear_pos)
+    """Steer axle to the drive-group centre (not the fifth wheel)."""
+    return vehicle.design_wheelbase_m()
 
 
 def _max_steer_deg(vehicle: Vehicle, fallback: float = 42.0) -> float:
@@ -211,11 +204,13 @@ def simulate_turn_profile(
         pid_enabled=False,
         path_recovery_gain=0.8,
         vehicle=vehicle,
+        tracking="exact",
     )
 
     max_steer_achieved = max((abs(s) for s in steer_hist), default=0.0)
+    # Front-axle (steering path) radius at the peak steer angle.
     min_radius = (
-        wb / math.tan(math.radians(max_steer_achieved))
+        wb / math.sin(math.radians(max_steer_achieved))
         if max_steer_achieved > 1e-6
         else 0.0
     )

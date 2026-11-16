@@ -48,8 +48,13 @@ def save_plot(
     steer_angles: Sequence[float] | None = None,
     segment_poses: Sequence[Sequence[tuple[float, float, float]]] | None = None,
     snapshots: Sequence[tuple[int, str]] | None = None,
+    envelope=None,
+    wheel_paths: Sequence[tuple[str, Sequence[tuple[float, float]]]] | None = None,
 ) -> None:
-    """Draw envelope, vehicle at start/end, steering path, carriageway; save to PNG."""
+    """Draw envelope, vehicle at start/end, steering path, carriageway; save to PNG.
+
+    Pass a precomputed ``envelope`` to avoid re-running the swept union.
+    """
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -62,7 +67,8 @@ def save_plot(
         xs, ys = [p[0] for p in carriageway_xy], [p[1] for p in carriageway_xy]
         ax.fill(xs, ys, facecolor="0.92", edgecolor="gray", label="Carriageway")
     if vehicle and positions:
-        envelope = swept_envelope_polygon(positions, vehicle, segment_poses=segment_poses)
+        if envelope is None:
+            envelope = swept_envelope_polygon(positions, vehicle, segment_poses=segment_poses)
         if envelope is not None and not envelope.is_empty:
             geoms = envelope.geoms if envelope.geom_type == "MultiPolygon" else [envelope]
             for i, g in enumerate(geoms):
@@ -88,6 +94,18 @@ def save_plot(
                 segment_pts_list.append(transform_outline(outline, xk, yk, hk))
             return segment_pts_list
 
+        for wi, (_lab, wpts) in enumerate(wheel_paths or []):
+            if len(wpts) >= 2:
+                ax.plot(
+                    [p[0] for p in wpts],
+                    [p[1] for p in wpts],
+                    "-",
+                    lw=0.8,
+                    color="seagreen",
+                    alpha=0.9,
+                    label="Wheel paths" if wi == 0 else None,
+                    zorder=6,
+                )
         if len(positions) > 1:
             sx = [p[0] for p in positions]
             sy = [p[1] for p in positions]

@@ -13,7 +13,7 @@ Living backlog derived from product discussion (2026-07). Check items as they sh
 | A3 | `pyproject.toml` installable package | ✅ | + `requirements.txt` |
 | A4 | Automated tests (smoke + acceptance hooks) | ✅ | `tests/test_analysis_smoke.py` |
 | A5 | Verified install / deps | ✅ | fastapi stack included |
-| A6 | Document kinematics limits | ⬜ | Low-speed Ackermann only; no slip / reverse |
+| A6 | Document kinematics limits | ✅ | README: exact tracking = low-speed, no-slip, forward only (no reverse) |
 | A7 | Update PRD vs reality | ⬜ | Articulated + vertical plane already exist |
 | A8 | Unify product naming (AutoTracker vs pySweptPath) | ⬜ | |
 
@@ -38,9 +38,9 @@ Living backlog derived from product discussion (2026-07). Check items as they sh
 
 | ID | Item | Status | Notes |
 |----|------|--------|--------|
-| C1 | Validation suite vs known turning templates | ⬜ | Austroads / simple radii |
+| C1 | Validation suite vs known turning templates | 🟡 | Closed-form steady-state circle tests (`tests/test_exact_tracking.py`); AP-G34 template overlay still to do |
 | C2 | AutoTURN envelope comparison (~50 mm goal) | ⬜ | PDR acceptance |
-| C3 | Stop-lock / full-lock reporting at chainage | ⬜ | “Failed at ch X, steer Y°” |
+| C3 | Stop-lock / full-lock reporting at chainage | ✅ | `steering_ok`, `full_lock_chainage_m`, `max_offtrack_m` in report |
 | C4 | Carriageway clearance UX (pass/fail map) | ⬜ | Wire `compute_clearance` end-to-end |
 | C5 | Dual-vehicle checking (design + check) | ⬜ | Config field exists; pipeline partial |
 

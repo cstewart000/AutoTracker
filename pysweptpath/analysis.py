@@ -16,7 +16,7 @@ from .dxf_io import (
     read_carriageway_hatch,
     read_steering_alignment,
 )
-from .envelope import swept_envelope_polygon
+from .envelope import swept_envelope_polygon, wheel_tracks
 from .kinematics import densify_path
 from .path_follow import follow_path
 from .plot_output import save_animation, save_plot
@@ -190,7 +190,16 @@ def _envelope_ring(env) -> list[tuple[float, float]] | None:
     if geom.geom_type == "MultiPolygon":
         geom = max(geom.geoms, key=lambda g: getattr(g, "area", 0.0))
     if hasattr(geom, "exterior"):
-        return [(float(x), float(y)) for x, y in geom.exterior.coords]
+        coords = [(float(x), float(y)) for x, y in geom.exterior.coords]
+        cleaned: list[tuple[float, float]] = []
+        for x, y in coords:
+            if not cleaned or math.hypot(x - cleaned[-1][0], y - cleaned[-1][1]) > 1e-4:
+                cleaned.append((x, y))
+        if len(cleaned) >= 2 and math.hypot(
+            cleaned[0][0] - cleaned[-1][0], cleaned[0][1] - cleaned[-1][1]
+        ) <= 1e-4:
+            cleaned.pop()
+        return cleaned if len(cleaned) >= 3 else None
     return None
 
 
@@ -231,16 +240,7 @@ def run_analysis(
     if doc:
         from .alignment import preferred_turn_radius_m
 
-        arts0 = getattr(design, "articulation_positions_m", None) or (
-            [design.articulation_longitudinal_m]
-            if getattr(design, "articulation_longitudinal_m", None) is not None
-            else []
-        )
-        if arts0:
-            wb0 = max(0.1, 0.0 - arts0[0])
-        else:
-            rear0 = min((a.longitudinal_pos for a in design.axles), default=-4.0)
-            wb0 = max(0.1, 0.0 - rear0)
+        wb0 = design.design_wheelbase_m()
         max_steer0 = cfg.turning.max_steer_angle_deg
         for a in design.axles:
             if a.is_steering and a.max_steer_angle_deg is not None:
@@ -319,30 +319,14 @@ def _run_plan(
             max_steer = min(max_steer, a.max_steer_angle_deg)
     speed_m_per_s = cfg.turning.design_speed_kmh / 3.6
     pts = densify_path(path_pts, cfg.simulation.densify_arcs_to).tolist()
-    arts = list(design._art_list()) if hasattr(design, "_art_list") else (
-        list(getattr(design, "articulation_positions_m", None) or [])
-    )
-    steer_ax = design.steering_axle
-    seg0 = design.get_segment_for_axle(steer_ax) if steer_ax is not None else 0
-    drives = [
-        a
-        for a in design.axles
-        if (not a.is_steering) and design.get_segment_for_axle(a) == seg0
-    ]
-    if steer_ax is not None and drives:
-        wheelbase_m = max(
-            0.1,
-            abs(steer_ax.longitudinal_pos - min(a.longitudinal_pos for a in drives)),
-        )
-    elif arts:
-        wheelbase_m = max(0.1, abs(arts[0]))
-    else:
-        rear_pos = min((a.longitudinal_pos for a in design.axles), default=-4.0)
-        wheelbase_m = max(0.1, abs(rear_pos))
+    # Effective wheelbase: steer axle to drive-group centre (tandem/tri centre).
+    wheelbase_m = design.design_wheelbase_m()
+    tracking = getattr(cfg.simulation, "tracking_mode", "exact") or "exact"
     lookahead_m = max(3.0, 2.0 * cfg.simulation.step_size_m)
     lock_mode = "stop_lock ON" if cfg.turning.stop_lock.enabled else "stop_lock OFF"
     logger.info(
-        "Path-follow: wheelbase=%.2fm lookahead=%.2fm step=%.2fm maxSteer=%.1f° %s",
+        "Path-follow [%s]: wheelbase=%.2fm lookahead=%.2fm step=%.2fm maxSteer=%.1f° %s",
+        tracking,
         wheelbase_m,
         lookahead_m,
         cfg.simulation.step_size_m,
@@ -350,6 +334,7 @@ def _run_plan(
         lock_mode,
     )
 
+    track_report: dict[str, Any] = {}
     positions, steer_hist, segment_poses = follow_path(
         pts,
         wheelbase_m=wheelbase_m,
@@ -365,6 +350,8 @@ def _run_plan(
         pid_kd=cfg.turning.pid.kd,
         path_recovery_gain=cfg.simulation.path_recovery_gain,
         vehicle=design,
+        tracking=tracking,
+        report=track_report,
     )
     if segment_poses and len(segment_poses) > 0:
         logger.info(
@@ -374,8 +361,10 @@ def _run_plan(
         )
 
     max_steer_deg = max((abs(s) for s in steer_hist), default=0.0)
+    # Front-axle (steering path) radius at peak steer — what AutoTURN and the
+    # AP-G34 templates quote. Rear-axle radius would be wb / tan(δ).
     min_radius = (
-        wheelbase_m / math.tan(math.radians(max_steer_deg))
+        wheelbase_m / math.sin(math.radians(max_steer_deg))
         if max_steer_deg > 1e-6
         else 0.0
     )
@@ -385,6 +374,7 @@ def _run_plan(
         env = swept_envelope_polygon(
             positions, design, segment_poses=segment_poses
         )
+    wheel_paths = wheel_tracks(positions, design, segment_poses) if positions else []
     outer = _envelope_ring(env)
     if outer is None and positions:
         outer = [(float(p[0]), float(p[1])) for p in positions]
@@ -403,7 +393,18 @@ def _run_plan(
         "max_penetration_m": report_data.clearance.max_penetration_m,
         "pass": report_data.pass_fail,
         "mode": "plan",
+        "tracking_mode": tracking,
+        "wheelbase_m": wheelbase_m,
+        "steer_limit_deg": max_steer,
     }
+    if track_report:
+        first = track_report.get("first_lock_s")
+        report_dict.update(
+            steering_ok=not track_report.get("off_path_steps"),
+            off_path_steps=int(track_report.get("off_path_steps") or 0),
+            max_offtrack_m=float(track_report.get("max_offtrack_m") or 0.0),
+            full_lock_chainage_m=None if first is None else float(first),
+        )
 
     out_prefix = (
         Path(cfg.dxf.input_file).stem + "_" if cfg.dxf.input_file else "out_"
@@ -451,6 +452,7 @@ def _run_plan(
                 snapshots=snapshots,
                 curves=curves,
                 path_xy=path_pts,
+                wheel_paths=wheel_paths,
             )
             if dxf_out:
                 dxf_path = Path(dxf_out)
@@ -476,6 +478,8 @@ def _run_plan(
                 steer_angles=steer_hist,
                 segment_poses=segment_poses,
                 snapshots=snapshots,
+                envelope=env,
+                wheel_paths=wheel_paths,
             )
         if cfg.output.animation and path_pts and positions:
             dest = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}animation.gif"

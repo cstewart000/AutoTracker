@@ -21,6 +21,9 @@ class SimulationConfig:
     densify_arcs_to: float
     path_recovery_gain: float  # shrink lookahead when steering node deviates (0=off)
     vertical_plane: bool  # True: path is (chainage, elevation); vertical clearance sim
+    # "exact": steering axle traces the path, units behind follow by tractrix
+    # (AutoTURN / AP-G34 template model). "pursuit": legacy pure-pursuit driver.
+    tracking_mode: str = "exact"
 
 
 @dataclass
@@ -111,6 +114,9 @@ def load_config(path: str | Path) -> ProjectConfig:
         densify_arcs_to=_float(sim.find("densify_arcs_to"), 0.1),
         path_recovery_gain=_float(sim.find("path_recovery_gain"), 0.8),
         vertical_plane=_bool(sim.find("vertical_plane"), False) if sim is not None else False,
+        tracking_mode=(
+            _text(sim.find("tracking_mode"), "exact").strip().lower() or "exact"
+        ) if sim is not None else "exact",
     )
 
     turn = root.find("turning")

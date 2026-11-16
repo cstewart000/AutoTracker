@@ -21,6 +21,32 @@ class ClearanceResult:
     min_lateral_clearance_m: float | None  # when no encroachment
 
 
+def _iter_vertices(geom):
+    if geom.is_empty:
+        return
+    if geom.geom_type in ("MultiPolygon", "GeometryCollection", "MultiLineString"):
+        for g in geom.geoms:
+            yield from _iter_vertices(g)
+        return
+    if geom.geom_type == "Polygon":
+        yield from geom.exterior.coords
+        for ring in geom.interiors:
+            yield from ring.coords
+        return
+    if hasattr(geom, "coords"):
+        yield from geom.coords
+
+
+def _max_vertex_distance(geom, target) -> float:
+    """Largest distance from any vertex of ``geom`` to ``target`` (m)."""
+    from shapely.geometry import Point
+
+    best = 0.0
+    for x, y in _iter_vertices(geom):
+        best = max(best, float(target.distance(Point(x, y))))
+    return best
+
+
 def compute_clearance(swept_polygon, carriageway_polygon) -> ClearanceResult:
     """
     swept_polygon: Shapely polygon (or MultiPolygon) of swept area.
@@ -33,15 +59,13 @@ def compute_clearance(swept_polygon, carriageway_polygon) -> ClearanceResult:
         diff = swept_polygon.difference(carriageway_polygon)
         area = float(diff.area)
         if area < 1e-9:
-            return ClearanceResult(0.0, 0.0, False, None)
-        # Approximate max penetration by buffer negative then measure
+            edge = getattr(carriageway_polygon, "exterior", None) or carriageway_polygon.boundary
+            return ClearanceResult(0.0, 0.0, False, float(swept_polygon.distance(edge)))
+        # Penetration = how far the encroaching area reaches beyond the
+        # carriageway. (Distance from ``diff`` to the boundary is always 0,
+        # because the encroachment polygon touches the edge it crossed.)
         try:
-            boundary = carriageway_polygon.boundary
-            if boundary is None:
-                max_pen = 0.0
-            else:
-                max_pen = diff.distance(boundary)
-                max_pen = float(max_pen) if max_pen is not None else 0.0
+            max_pen = _max_vertex_distance(diff, carriageway_polygon)
         except Exception:
             max_pen = 0.0
         return ClearanceResult(

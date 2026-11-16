@@ -226,7 +226,6 @@
       if (lengthDriven) {
         document.getElementById("ed-front").value = now.front.toFixed(2);
         document.getElementById("ed-rear").value = now.rear.toFixed(2);
-        console.log("length", i, old.front - old.rear, "→", now.front - now.rear);
       } else {
         const lenEl2 = document.getElementById("ed-length");
         if (lenEl2) lenEl2.value = (now.front - now.rear).toFixed(2);
@@ -1454,12 +1453,12 @@
 
   function shiftTrailing(oldRear, d, fromSeg) {
     if (!state.vehicle.body_segments || !isFinite(d) || Math.abs(d) < 1e-9) return;
+    const cut = oldRear + 1e-6;
     const segs = state.vehicle.body_segments;
-    const next = segs[fromSeg + 1];
-    const nextFront = next ? sta(next).front : null;
     const axles = state.vehicle.axles || [];
-    const move = axles.filter((a) => segForLong(a.longitudinal_pos) > fromSeg);
-    for (const a of move) a.longitudinal_pos += d;
+    for (const a of axles) {
+      if (a.longitudinal_pos < cut) a.longitudinal_pos += d;
+    }
     const curPoly = segs[fromSeg] && segs[fromSeg].profile_polygon;
     if (curPoly) {
       for (const p of curPoly) {
@@ -1467,24 +1466,22 @@
       }
     }
     for (let k = fromSeg + 1; k < segs.length; k++) {
-      segs[k].front_longitudinal += d;
-      segs[k].rear_longitudinal += d;
+      const stn = sta(segs[k]);
+      if (stn.front < cut) segs[k].front_longitudinal += d;
+      if (stn.rear < cut) segs[k].rear_longitudinal += d;
       const pp = segs[k].profile_polygon;
-      if (pp) for (const p of pp) p[0] += d;
+      if (pp) {
+        for (const p of pp) {
+          if (p[0] < cut) p[0] += d;
+        }
+      }
     }
     const joints = state.vehicle.joints || [];
     for (let k = 0; k < joints.length; k++) {
-      if (k < fromSeg) continue;
-      if (k === fromSeg) {
-        const atRear = Math.abs(joints[k].longitudinal_pos - oldRear) <= 0.4;
-        const glued = nextFront != null && Math.abs(joints[k].longitudinal_pos - nextFront) <= 0.4;
-        if (!atRear && !glued) continue;
-      }
-      joints[k].longitudinal_pos += d;
+      if (joints[k].longitudinal_pos < cut) joints[k].longitudinal_pos += d;
     }
     syncJointsFromArray();
     renderAxleList();
-    console.log("shiftTrailing seg", fromSeg, "d", d.toFixed(3), "from", oldRear.toFixed(3));
   }
 
   function syncJointsFromArray() {

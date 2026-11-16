@@ -89,7 +89,7 @@ To use the included demo, set `dxf/input_file` to `demo.dxf` in `config.xml`, th
 **Examples** (with `demo.dxf` as input and vehicle `tiny_home_12m_trailer.xml`):
 
 - Open **`reports/demo/tiny_home_12m_trailer/Swept_demo_plot.png`** in an image viewer to see the steering path and swept centreline.
-- Open **`reports/demo/tiny_home_12m_trailer/Swept_demo_out.dxf`** in a DXF viewer (e.g. LibreCAD, AutoCAD, QCAD) to see layers: swept outer, steering path, carriageway.
+- Open **`reports/demo/tiny_home_12m_trailer/Swept_demo_out.dxf`** in a DXF viewer (e.g. LibreCAD, AutoCAD, QCAD) to see layers: swept outer (arc-fitted), `Swept_wheel_paths` (outer tyre edge of every wheel), alignment arcs, vehicle snapshots, steering path, carriageway.
 - Read **`reports/demo/tiny_home_12m_trailer/Swept_demo_report.txt`** or **`..._report.json`** for max steer angle, min radius, clearance, pass/fail.
 
 ## Project layout
@@ -123,6 +123,8 @@ Edit `config.xml` to set:
 - `dxf/input_file`, `steering_layer`, `carriageway_layer`
 - `simulation/vertical_plane` — when `true`, the steering path is **(chainage m, elevation m)**; plots and DXF use **chainage left → right** and **elevation up**; each **body segment** is drawn **rotated** with the chord through its axles, **split at articulations**; outputs include **swept profile extent** and an **animation** when `output/animation` is `true` (see `config.profile_vertical_demo.xml` + `input models/profile_demo_vertical.dxf`)
 - `simulation/step_size_m`, `densify_arcs_to`
+- `simulation/tracking_mode` — `exact` (default) or `pursuit`. **Exact** is the AutoTURN / AP-G34 template model: the steering-axle midpoint traces the drawn path, and the steer angle is whatever the geometry needs. Each passive trailer follows its hitch as an exact tractrix about its axle-group centre. If the path is tighter than full lock (or than the steering rate allows, with `stop_lock` off), the vehicle runs wide at the limit and then relocks. The report gives `steering_ok`, `max_offtrack_m` and `full_lock_chainage_m`. **Pursuit** is the old look-ahead driver. It sits about lookahead²/(2R) inside curves (roughly 0.4 m at R15) and is kept for comparison and for the self-propelled trailer tuning.
+- Wheelbase is **effective**: steer axle to the centre of the rear fixed-axle group (tandem/tri), not the rearmost axle or the fifth wheel.
 - `turning/design_speed_kmh`, `stop_lock` (full_lock / limited)
 - `output/dxf`, `plot`, `report` (text, json)
 

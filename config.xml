@@ -14,6 +14,8 @@
     <vertical_plane>false</vertical_plane>
     <step_size_m>0.20</step_size_m>
     <densify_arcs_to>0.10</densify_arcs_to>
+    <!-- exact: steering axle traces the path (AutoTURN model); pursuit: legacy look-ahead driver -->
+    <tracking_mode>exact</tracking_mode>
     <path_recovery_gain>0.8</path_recovery_gain>
   </simulation>
   <turning>

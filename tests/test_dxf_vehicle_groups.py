@@ -240,6 +240,37 @@ def test_write_vehicle_groups_and_full_outline(tmp_path):
         assert any(e.dxftype() == "INSERT" for e in ents)
 
 
+def test_write_swept_outer_uses_bulge_arcs(tmp_path):
+    import math
+
+    ezdxf = pytest.importorskip("ezdxf")
+    from pysweptpath.dxf_io import write_swept_layers
+
+    r = 20.0
+    ring = [
+        (r * math.cos(math.tau * i / 72), r * math.sin(math.tau * i / 72))
+        for i in range(72)
+    ]
+    doc = ezdxf.new()
+    write_swept_layers(doc, "Swept_", ring, [], [])
+    out_path = tmp_path / "envelope.dxf"
+    doc.saveas(str(out_path))
+    loaded = ezdxf.readfile(str(out_path))
+    polys = list(loaded.modelspace().query('LWPOLYLINE[layer=="Swept_outer"]'))
+    assert len(polys) == 1
+    verts = list(polys[0].get_points("xyb"))
+    bulges = [abs(v[2]) for v in verts if abs(v[2]) > 1e-4]
+    assert len(verts) < 12
+    assert len(bulges) >= 3
+    for v0, v1 in zip(verts, verts[1:] + verts[:1]):
+        b = v0[2]
+        if abs(b) < 1e-4:
+            continue
+        chord = math.hypot(v1[0] - v0[0], v1[1] - v0[1])
+        radius = chord * (1.0 + b * b) / (4.0 * abs(b))
+        assert radius == pytest.approx(r, abs=0.3)
+
+
 def test_detect_gentle_sampled_curve():
     import math
     from pysweptpath.alignment import SteeringAlignment, detect_sampled_curves

@@ -211,13 +211,13 @@ def main():
     t1_draw_f, t1_draw_r = PM_REAR, -8.00
     t1_bogie_f = t1_draw_r
     t1_bogie_r = t1_bogie_f - T1_SP_LEN
-    t1_front = _group_axles(10, t1_bogie_f - 0.50)
-    t1_h0 = _axle_group_centre(t1_front)
+    t1_h0 = 0.5 * (t1_bogie_f + t1_bogie_r)
     t1_h1 = t1_h0 - T1_BEAM_P2P
     t1_span = (10 - 1) * AXLE_SP
+    t1_front = _group_axles(10, t1_h0 + t1_span / 2.0)
     t1_rear = _group_axles(10, t1_h1 + t1_span / 2.0)
-    t1_rear_f = t1_rear[0] + 0.50
-    t1_rear_r = t1_rear_f - T1_SP_LEN
+    t1_rear_f = t1_h1 + T1_SP_LEN / 2.0
+    t1_rear_r = t1_h1 - T1_SP_LEN / 2.0
     t1_overall = PM_FO - t1_rear_r
     print(
         f"type1 SP {T1_SP_LEN:.1f} m each, beam p2p {T1_BEAM_P2P:.1f} m, "

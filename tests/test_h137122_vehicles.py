@@ -77,12 +77,10 @@ def test_type1_sp_trailers_20m_beam_32_7_p2p():
     assert len(sp) == 2
     for b in sp:
         L = b.front_longitudinal_pos - b.rear_longitudinal_pos
-        print("type1 SP trailer length", L)
         assert L == pytest.approx(20.0, abs=0.05)
     beam_i = next(i for i, b in enumerate(segs) if getattr(b, "role", None) == "rigid_body")
     arts = v._art_list()
     p2p = abs(arts[beam_i] - arts[beam_i - 1])
-    print("type1 beam pivot-to-pivot", p2p)
     assert p2p == pytest.approx(32.7, abs=0.05)
     beam = segs[beam_i]
     assert (beam.front_longitudinal_pos - beam.rear_longitudinal_pos) == pytest.approx(32.7, abs=0.05)

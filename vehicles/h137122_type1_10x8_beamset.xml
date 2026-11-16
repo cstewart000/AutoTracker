@@ -17,8 +17,8 @@
   <articulations>
     <longitudinal_pos>-6.200</longitudinal_pos>
     <longitudinal_pos>-8.000</longitudinal_pos>
-    <longitudinal_pos type="link">-16.735</longitudinal_pos>
-    <longitudinal_pos type="turntable">-49.435</longitudinal_pos>
+    <longitudinal_pos type="link">-18.000</longitudinal_pos>
+    <longitudinal_pos type="turntable">-50.700</longitudinal_pos>
   </articulations>
   <body_segments>
     <segment index="0">
@@ -56,13 +56,13 @@
     </segment>
     <segment index="3" role="rigid_body">
       <width>5.800</width>
-      <front_longitudinal>-16.735</front_longitudinal>
-      <rear_longitudinal>-49.435</rear_longitudinal>
+      <front_longitudinal>-18.000</front_longitudinal>
+      <rear_longitudinal>-50.700</rear_longitudinal>
       <profile_polygon>
-        <point x="-49.435" z="1.200" />
-        <point x="-49.435" z="3.200" />
-        <point x="-16.735" z="3.200" />
-        <point x="-16.735" z="1.200" />
+        <point x="-50.700" z="1.200" />
+        <point x="-50.700" z="3.200" />
+        <point x="-18.000" z="3.200" />
+        <point x="-18.000" z="1.200" />
       </profile_polygon>
     </segment>
     <segment index="4" self_propelled="true">
@@ -101,7 +101,7 @@
       <steering_group>0</steering_group>
     </axle>
     <axle index="3">
-      <longitudinal_pos>-8.500</longitudinal_pos>
+      <longitudinal_pos>-9.765</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -109,7 +109,7 @@
       <steering_group>2</steering_group>
     </axle>
     <axle index="4">
-      <longitudinal_pos>-10.330</longitudinal_pos>
+      <longitudinal_pos>-11.595</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -117,7 +117,7 @@
       <steering_group>2</steering_group>
     </axle>
     <axle index="5">
-      <longitudinal_pos>-12.160</longitudinal_pos>
+      <longitudinal_pos>-13.425</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -125,7 +125,7 @@
       <steering_group>2</steering_group>
     </axle>
     <axle index="6">
-      <longitudinal_pos>-13.990</longitudinal_pos>
+      <longitudinal_pos>-15.255</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -133,7 +133,7 @@
       <steering_group>2</steering_group>
     </axle>
     <axle index="7">
-      <longitudinal_pos>-15.820</longitudinal_pos>
+      <longitudinal_pos>-17.085</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -141,7 +141,7 @@
       <steering_group>2</steering_group>
     </axle>
     <axle index="8">
-      <longitudinal_pos>-17.650</longitudinal_pos>
+      <longitudinal_pos>-18.915</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -149,7 +149,7 @@
       <steering_group>3</steering_group>
     </axle>
     <axle index="9">
-      <longitudinal_pos>-19.480</longitudinal_pos>
+      <longitudinal_pos>-20.745</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -157,7 +157,7 @@
       <steering_group>3</steering_group>
     </axle>
     <axle index="10">
-      <longitudinal_pos>-21.310</longitudinal_pos>
+      <longitudinal_pos>-22.575</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -165,7 +165,7 @@
       <steering_group>3</steering_group>
     </axle>
     <axle index="11">
-      <longitudinal_pos>-23.140</longitudinal_pos>
+      <longitudinal_pos>-24.405</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -173,7 +173,7 @@
       <steering_group>3</steering_group>
     </axle>
     <axle index="12">
-      <longitudinal_pos>-24.970</longitudinal_pos>
+      <longitudinal_pos>-26.235</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -181,7 +181,7 @@
       <steering_group>3</steering_group>
     </axle>
     <axle index="13">
-      <longitudinal_pos>-41.200</longitudinal_pos>
+      <longitudinal_pos>-42.465</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -189,7 +189,7 @@
       <steering_group>4</steering_group>
     </axle>
     <axle index="14">
-      <longitudinal_pos>-43.030</longitudinal_pos>
+      <longitudinal_pos>-44.295</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -197,7 +197,7 @@
       <steering_group>4</steering_group>
     </axle>
     <axle index="15">
-      <longitudinal_pos>-44.860</longitudinal_pos>
+      <longitudinal_pos>-46.125</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -205,7 +205,7 @@
       <steering_group>4</steering_group>
     </axle>
     <axle index="16">
-      <longitudinal_pos>-46.690</longitudinal_pos>
+      <longitudinal_pos>-47.955</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -213,7 +213,7 @@
       <steering_group>4</steering_group>
     </axle>
     <axle index="17">
-      <longitudinal_pos>-48.520</longitudinal_pos>
+      <longitudinal_pos>-49.785</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -221,7 +221,7 @@
       <steering_group>4</steering_group>
     </axle>
     <axle index="18">
-      <longitudinal_pos>-50.350</longitudinal_pos>
+      <longitudinal_pos>-51.615</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -229,7 +229,7 @@
       <steering_group>5</steering_group>
     </axle>
     <axle index="19">
-      <longitudinal_pos>-52.180</longitudinal_pos>
+      <longitudinal_pos>-53.445</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -237,7 +237,7 @@
       <steering_group>5</steering_group>
     </axle>
     <axle index="20">
-      <longitudinal_pos>-54.010</longitudinal_pos>
+      <longitudinal_pos>-55.275</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -245,7 +245,7 @@
       <steering_group>5</steering_group>
     </axle>
     <axle index="21">
-      <longitudinal_pos>-55.840</longitudinal_pos>
+      <longitudinal_pos>-57.105</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
@@ -253,7 +253,7 @@
       <steering_group>5</steering_group>
     </axle>
     <axle index="22">
-      <longitudinal_pos>-57.670</longitudinal_pos>
+      <longitudinal_pos>-58.935</longitudinal_pos>
       <is_steering>true</is_steering>
       <track_width>4.500</track_width>
       <tyre_width>0.400</tyre_width>
