@@ -170,6 +170,8 @@ def _build_cfg(
     animation: bool,
     steering_layer: str,
     carriageway_layer: str,
+    path_offset_m: float = 0.0,
+    path_reference: str = "centreline",
 ) -> ProjectConfig:
     return ProjectConfig(
         design_vehicle=str(vehicle_path),
@@ -184,6 +186,8 @@ def _build_cfg(
             densify_arcs_to=min(0.1, step_size_m),
             path_recovery_gain=0.8,
             vertical_plane=vertical_plane,
+            path_offset_m=path_offset_m,
+            path_reference=path_reference or "centreline",
         ),
         turning=TurningConfig(
             design_speed_kmh=design_speed_kmh,
@@ -386,6 +390,8 @@ async def api_simulate(
     animation: bool = Form(False),
     steering_layer: str = Form("Steering_Centreline"),
     carriageway_layer: str = Form("Carriageway_Boundary"),
+    path_offset_m: float = Form(0.0),
+    path_reference: str = Form("centreline"),
     dxf: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     """
@@ -433,6 +439,11 @@ async def api_simulate(
             dxf_path = job_dir / default.name
             shutil.copy2(default, dxf_path)
 
+        logger.info(
+            "Simulate path offset %.3f m reference=%s",
+            path_offset_m,
+            path_reference,
+        )
         cfg = _build_cfg(
             vehicle_path=vehicle_path,
             dxf_path=dxf_path,
@@ -444,6 +455,8 @@ async def api_simulate(
             animation=animation,
             steering_layer=steering_layer,
             carriageway_layer=carriageway_layer,
+            path_offset_m=path_offset_m,
+            path_reference=path_reference,
         )
 
         result = run_analysis(

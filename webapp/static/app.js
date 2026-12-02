@@ -422,6 +422,8 @@ async function runSim() {
   fd.append("design_speed_kmh", document.getElementById("speed").value);
   fd.append("stop_lock", document.getElementById("stop_lock").checked);
   fd.append("animation", document.getElementById("animation").checked);
+  fd.append("path_offset_m", document.getElementById("path_offset").value || "0");
+  fd.append("path_reference", document.getElementById("path_reference").value || "centreline");
   const file = document.getElementById("dxf").files[0];
   if (file) fd.append("dxf", file);
 
@@ -443,9 +445,11 @@ async function runSim() {
       gif.hidden = false;
     }
     const n = data.animation && data.animation.frames && data.animation.frames.length;
+    const warn = (data.report || {}).path_offset_warning;
     status.textContent =
       (data.message || "Done.") +
-      (n ? " · " + n + " animation frames" : "");
+      (n ? " · " + n + " animation frames" : "") +
+      (warn ? " · " + warn : "");
   } catch (err) {
     status.className = "status error";
     status.textContent = String(err.message || err);

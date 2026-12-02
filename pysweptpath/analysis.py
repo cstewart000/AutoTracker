@@ -19,6 +19,7 @@ from .dxf_io import (
 from .envelope import swept_envelope_polygon, wheel_tracks
 from .kinematics import densify_path
 from .path_follow import follow_path
+from .path_offset import apply_path_offset, normalise_reference
 from .plot_output import save_animation, save_plot
 from .report import (
     ReportData,
@@ -318,6 +319,13 @@ def _run_plan(
         if a.is_steering and a.max_steer_angle_deg is not None:
             max_steer = min(max_steer, a.max_steer_angle_deg)
     speed_m_per_s = cfg.turning.design_speed_kmh / 3.6
+    offset = apply_path_offset(
+        path_pts,
+        cfg.simulation.path_offset_m,
+        cfg.simulation.path_reference,
+        design,
+    )
+    path_pts = offset.points
     pts = densify_path(path_pts, cfg.simulation.densify_arcs_to).tolist()
     # Effective wheelbase: steer axle to drive-group centre (tandem/tri centre).
     wheelbase_m = design.design_wheelbase_m()
@@ -397,6 +405,7 @@ def _run_plan(
         "wheelbase_m": wheelbase_m,
         "steer_limit_deg": max_steer,
     }
+    report_dict.update(offset.report_fields())
     if track_report:
         first = track_report.get("first_lock_s")
         report_dict.update(
@@ -432,10 +441,10 @@ def _run_plan(
     if write_files:
         if "text" in cfg.output.report:
             text_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}report.txt"
-            write_text_report(report_data, text_path)
+            write_text_report(report_data, text_path, extra_lines=offset.report_lines())
         if "json" in cfg.output.report:
             json_path = run_dir / f"{cfg.output.dxf_prefix}{out_prefix}report.json"
-            write_json_report(report_data, json_path)
+            write_json_report(report_data, json_path, extra=offset.report_fields())
         if cfg.output.dxf and doc and positions:
             from .dxf_io import convert_dxf_to_dwg, write_swept_layers
 
@@ -569,6 +578,14 @@ def _run_vertical(
         "pass_clearance": bool(ok),
         "pass": bool(ok),
     }
+    v_ref, _v_warn = normalise_reference(cfg.simulation.path_reference)
+    v_off = float(cfg.simulation.path_offset_m or 0.0)
+    if abs(v_off) > 1e-9 or v_ref != "centreline":
+        msg = "Lateral path offset is ignored on a vertical profile (chainage and elevation)."
+        logger.warning(msg)
+        report_dict["path_reference"] = v_ref
+        report_dict["path_offset_m"] = v_off
+        report_dict["path_offset_warning"] = msg
     out_prefix = (
         Path(cfg.dxf.input_file).stem + "_" if cfg.dxf.input_file else "out_"
     )

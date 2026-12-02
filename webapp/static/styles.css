@@ -159,6 +159,23 @@ input[type="file"] { font-size: 0.8rem; }
   margin-bottom: 0.5rem;
 }
 
+.grid2 > label { min-width: 0; }
+
+.grid2 input,
+.grid2 select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.checks label.check { margin: 0; }
+
 .btn-row {
   display: flex;
   flex-wrap: wrap;
