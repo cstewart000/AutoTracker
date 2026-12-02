@@ -24,6 +24,10 @@ class SimulationConfig:
     # "exact": steering axle traces the path, units behind follow by tractrix
     # (AutoTURN / AP-G34 template model). "pursuit": legacy pure-pursuit driver.
     tracking_mode: str = "exact"
+    # Signed metres; positive = left of travel. 0 follows the drawn path.
+    path_offset_m: float = 0.0
+    # centreline: steer reference. edge: kerb or body/wheel edge (offset is clearance).
+    path_reference: str = "centreline"
 
 
 @dataclass
@@ -117,6 +121,10 @@ def load_config(path: str | Path) -> ProjectConfig:
         tracking_mode=(
             _text(sim.find("tracking_mode"), "exact").strip().lower() or "exact"
         ) if sim is not None else "exact",
+        path_offset_m=_float(sim.find("path_offset_m"), 0.0) if sim is not None else 0.0,
+        path_reference=(
+            _text(sim.find("path_reference"), "centreline").strip().lower() or "centreline"
+        ) if sim is not None else "centreline",
     )
 
     turn = root.find("turning")

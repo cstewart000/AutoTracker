@@ -31,7 +31,9 @@ def build_report(vehicle_name: str, max_steer_deg: float, min_radius: float,
     )
 
 
-def write_text_report(report: ReportData, path: str | Path) -> None:
+def write_text_report(
+    report: ReportData, path: str | Path, extra_lines: list[str] | None = None
+) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
@@ -42,12 +44,16 @@ def write_text_report(report: ReportData, path: str | Path) -> None:
         f"Max penetration (m): {report.clearance.max_penetration_m:.4f}",
         f"Pass: {report.pass_fail}",
     ]
+    if extra_lines:
+        lines.extend(extra_lines)
     text = "\n".join(lines)
     path.write_text(text, encoding="utf-8")
     logger.info("Wrote text report: %s", path)
 
 
-def write_json_report(report: ReportData, path: str | Path) -> None:
+def write_json_report(
+    report: ReportData, path: str | Path, extra: dict | None = None
+) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
@@ -58,6 +64,8 @@ def write_json_report(report: ReportData, path: str | Path) -> None:
         "max_penetration_m": report.clearance.max_penetration_m,
         "pass": report.pass_fail,
     }
+    if extra:
+        data.update(extra)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     logger.info("Wrote JSON report: %s", path)

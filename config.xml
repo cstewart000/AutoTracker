@@ -16,6 +16,10 @@
     <densify_arcs_to>0.10</densify_arcs_to>
     <!-- exact: steering axle traces the path (AutoTURN model); pursuit: legacy look-ahead driver -->
     <tracking_mode>exact</tracking_mode>
+    <!-- Signed metres. Positive = left of travel. 0 follows the drawn line. -->
+    <path_offset_m>0.0</path_offset_m>
+    <!-- centreline: line is the steer reference. edge: line is a kerb or body edge and path_offset_m is clearance. -->
+    <path_reference>centreline</path_reference>
     <path_recovery_gain>0.8</path_recovery_gain>
   </simulation>
   <turning>

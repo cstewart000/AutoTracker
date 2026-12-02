@@ -49,6 +49,7 @@ Living backlog derived from product discussion (2026-07). Check items as they sh
 | ID | Item | Status | Notes |
 |----|------|--------|--------|
 | D1 | Reverse manoeuvres | ⬜ | Docks, cul-de-sacs |
+| D1a | Adaptive path offset (signed, centreline or kerb) | ✅ | `path_offset_m` + `path_reference` in config, CLI, and Analyze. Defaults follow the drawn path. |
 | D2 | Harden multi-unit coupling model + docs | ⬜ | Artic already in code |
 | D3 | Plan + vertical in one project | ⬜ | |
 | D4 | Clean Civil 3D / AutoCAD export layers | ⬜ | |

@@ -124,6 +124,30 @@ Edit `config.xml` to set:
 - `simulation/vertical_plane` — when `true`, the steering path is **(chainage m, elevation m)**; plots and DXF use **chainage left → right** and **elevation up**; each **body segment** is drawn **rotated** with the chord through its axles, **split at articulations**; outputs include **swept profile extent** and an **animation** when `output/animation` is `true` (see `config.profile_vertical_demo.xml` + `input models/profile_demo_vertical.dxf`)
 - `simulation/step_size_m`, `densify_arcs_to`
 - `simulation/tracking_mode` — `exact` (default) or `pursuit`. **Exact** is the AutoTURN / AP-G34 template model: the steering-axle midpoint traces the drawn path, and the steer angle is whatever the geometry needs. Each passive trailer follows its hitch as an exact tractrix about its axle-group centre. If the path is tighter than full lock (or than the steering rate allows, with `stop_lock` off), the vehicle runs wide at the limit and then relocks. The report gives `steering_ok`, `max_offtrack_m` and `full_lock_chainage_m`. **Pursuit** is the old look-ahead driver. It sits about lookahead²/(2R) inside curves (roughly 0.4 m at R15) and is kept for comparison and for the self-propelled trailer tuning.
+- `simulation/path_offset_m` — signed lateral offset in metres, applied before tracking. **Positive is left** of the direction of travel; negative is right. `0` (the default) follows the drawn path exactly.
+- `simulation/path_reference` — `centreline` (default) or `edge`.
+  - **centreline:** the polyline is the steer reference. `0.5` puts the steering axle 0.5 m left of the line (the same idea as an AutoTURN Adaptive offset).
+  - **edge:** the polyline is a kerb or a wheel/body edge. `path_offset_m` is the clearance to that edge, and the steer axle is moved by the clearance plus half the wider of the body and the wheels. With a 2.5 m wide vehicle, `0.5` follows the kerb 0.5 m clear (steer axle 1.75 m off the line). A negative value puts the vehicle to the right of the line.
+
+  If a bend is tighter than the offset, or the offset curve crosses itself, the run keeps a usable path (trimmed loops, or the original line when the offset collapses) and records `path_offset_warning`. Lateral offset is ignored on a vertical profile.
+
+  Example — follow a kerb on layer `Kerb` with 0.5 m clearance:
+
+  ```xml
+  <dxf>
+    <steering_layer>Kerb</steering_layer>
+  </dxf>
+  <simulation>
+    <path_offset_m>0.5</path_offset_m>
+    <path_reference>edge</path_reference>
+  </simulation>
+  ```
+
+  ```bash
+  python -m pysweptpath.cli --config config.xml --path-offset 0.5 --path-reference edge
+  ```
+
+  The same two fields are on the web **Analyze** page (`Offset` and `Path is`).
 - Wheelbase is **effective**: steer axle to the centre of the rear fixed-axle group (tandem/tri), not the rearmost axle or the fifth wheel.
 - `turning/design_speed_kmh`, `stop_lock` (full_lock / limited)
 - `output/dxf`, `plot`, `report` (text, json)

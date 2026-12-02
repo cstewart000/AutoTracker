@@ -49,10 +49,22 @@
         <label>Speed (km/h)
           <input type="number" id="speed" value="5" min="1" max="40" step="1" />
         </label>
+        <label>Offset (m, + is left)
+          <input type="number" id="path_offset" value="0" min="-30" max="30" step="0.05" />
+        </label>
+      </div>
+      <label>Path is
+        <select id="path_reference">
+          <option value="centreline" selected>Centreline / steer reference</option>
+          <option value="edge">Kerb or body edge</option>
+        </select>
+      </label>
+      <div class="checks">
         <label class="check"><input type="checkbox" id="stop_lock" checked /> Stop-lock</label>
         <label class="check"><input type="checkbox" id="vertical" /> Vertical profile</label>
         <label class="check"><input type="checkbox" id="animation" /> Animation</label>
       </div>
+      <p class="hint">Positive offset is left of travel. On a kerb or body edge, that distance is the clearance and the steer axle also moves out by the vehicle half-width (for example 0.5 m on a 2.5 m vehicle places the axle 1.75 m off the kerb). A collapsed bend is reported as a warning.</p>
       <p class="hint">Turn on Animation to play the vehicle along the path (and download a GIF when it is ready).</p>
       <button id="run" class="primary" type="button">Run simulation</button>
       <p id="status" class="status" aria-live="polite"></p>
